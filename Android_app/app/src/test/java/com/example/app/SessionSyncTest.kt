@@ -65,7 +65,10 @@ class SessionSyncTest {
     )
 
     private fun rep(sessionId: String, index: Int, rom: Int = 900) =
-        ExerciseRepEntity(sessionId, SetType.EXERCISE, index, 0, 1_500, rom, 500, 250, 5, 3, 2, 0)
+        ExerciseRepEntity(
+            sessionId = sessionId, setType = SetType.EXERCISE, repIndex = index, startMs = 0, durationMs = 1_500,
+            romX10 = rom, peakActivationX10 = 500, meanActivationX10 = 250, twistDeg = 5, swingDeg = 3, planeDeg = 2, flags = 0,
+        )
 
     @Test
     fun signingInAgainAsTheSameUserRestoresSyncedSessions() = runBlocking {
