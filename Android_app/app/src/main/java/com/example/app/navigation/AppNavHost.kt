@@ -280,7 +280,7 @@ private fun MainNavHost(
         nav.navigate(route) {
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
-            restoreState = true
+            this.restoreState = true
         }
     }
     // Created here, outside the NavHost, so the My Clinician, Enter Code and Confirm screens share
@@ -299,7 +299,7 @@ private fun MainNavHost(
                                 nav.navigate(tab.route) {
                                     popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                                     launchSingleTop = true
-                                    restoreState = true
+                                    this.restoreState = true
                                 }
                             },
                             icon = { Icon(tab.icon, contentDescription = null) },
@@ -429,7 +429,7 @@ private fun ClinicianNavHost(account: AccountInfo, authViewModel: AuthViewModel,
         nav.navigate(route) {
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
-            restoreState = true
+            this.restoreState = true
         }
     }
 
