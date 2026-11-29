@@ -36,6 +36,17 @@ interface ExerciseSessionDao {
     @Query("DELETE FROM exercise_reps WHERE sessionId = :sessionId AND setType = :setType")
     suspend fun deleteSet(sessionId: String, setType: String)
 
+    /** One analysis per set: analysing a set again (the reference curl was re-recorded) replaces it. */
+    @Upsert
+    suspend fun upsertAnalysis(analysis: ExerciseSetAnalysisEntity)
+
+    /** Restoring from the server must never replace a local analysis. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAnalysesIfAbsent(analyses: List<ExerciseSetAnalysisEntity>)
+
+    @Query("DELETE FROM exercise_set_analysis WHERE sessionId = :sessionId AND setType = :setType")
+    suspend fun deleteAnalyses(sessionId: String, setType: String)
+
     /** Restoring from the server must never replace a local row. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSessionIfAbsent(session: ExerciseSessionEntity): Long

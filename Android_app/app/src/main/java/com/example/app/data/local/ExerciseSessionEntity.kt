@@ -6,6 +6,10 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Relation
+import com.example.app.ble.RepFlags
+import com.example.app.data.analysis.AnalysisJson
+import com.example.app.data.analysis.RepMeasure
+import com.example.app.data.analysis.SetAnalysis
 
 /** Values of [ExerciseSessionEntity.status]. Only [COMPLETED] counts as an exercise day. */
 object SessionStatus {
@@ -126,10 +130,52 @@ data class ExerciseRepEntity(
     val flags: Int,
 )
 
+/** The rep in the units the analysis works in (degrees, % MVC). */
+fun ExerciseRepEntity.toMeasure() = RepMeasure(
+    repIndex = repIndex,
+    startMs = startMs,
+    durationMs = durationMs,
+    romDeg = romX10 / 10.0,
+    meanActivationPct = meanActivationX10 / 10.0,
+    twistDeg = twistDeg,
+    swingDeg = swingDeg,
+    planeDeg = planeDeg,
+    clean = flags and RepFlags.CLEAN != 0,
+)
+
+/**
+ * The analysis of one set as JSON ([AnalysisJson]): `reference` set 1 is the healthy arm's
+ * reference curl, `exercise` set N an exercising-arm set. Stored with the session because the
+ * activation curves cannot be recomputed later without the raw EMG file.
+ */
+@Entity(
+    tableName = "exercise_set_analysis",
+    primaryKeys = ["sessionId", "setType", "setIndex"],
+    foreignKeys = [
+        ForeignKey(
+            entity = ExerciseSessionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["sessionId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("sessionId")],
+)
+data class ExerciseSetAnalysisEntity(
+    val sessionId: String,
+    val setType: String,
+    /** 1-based set of the exercising arm; always 1 for the reference curl. */
+    val setIndex: Int,
+    val json: String,
+)
+
 data class SessionWithReps(
     @Embedded val session: ExerciseSessionEntity,
     @Relation(parentColumn = "id", entityColumn = "sessionId")
     val reps: List<ExerciseRepEntity>,
+    /** Empty for sessions recorded before the analysis existed. */
+    @Relation(parentColumn = "id", entityColumn = "sessionId")
+    val analyses: List<ExerciseSetAnalysisEntity> = emptyList(),
 ) {
     val referenceRep: ExerciseRepEntity? get() = reps.filter { it.setType == SetType.REFERENCE }.minByOrNull { it.repIndex }
     /** Every exercising-arm rep, in set order and then rep order. */
@@ -138,4 +184,8 @@ data class SessionWithReps(
 
     /** Exercising-arm reps by set index, in set order. A set without stored reps has no entry. */
     val exerciseSets: Map<Int, List<ExerciseRepEntity>> get() = exerciseReps.groupBy { it.setIndex }
+
+    /** The stored analysis of one set; null when there is none or it cannot be read. */
+    fun analysis(setType: String, setIndex: Int = 1): SetAnalysis? =
+        analyses.firstOrNull { it.setType == setType && it.setIndex == setIndex }?.let { AnalysisJson.decode(it.json) }
 }

@@ -17,7 +17,9 @@ import kotlin.math.abs
  */
 object SessionMetrics {
 
-    enum class MetricUnit(val suffix: String) { DEGREES("°"), SECONDS(" s"), PERCENT_MVC("% MVC"), MILLIVOLTS(" mV") }
+    enum class MetricUnit(val suffix: String) {
+        DEGREES("°"), SECONDS(" s"), PERCENT_MVC("% MVC"), MILLIVOLTS(" mV"), DEGREES_PER_SECOND("°/s")
+    }
 
     data class ComparisonRow(
         val label: String,

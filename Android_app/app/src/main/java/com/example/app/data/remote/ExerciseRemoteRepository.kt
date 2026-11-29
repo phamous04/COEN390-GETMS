@@ -2,6 +2,7 @@ package com.example.app.data.remote
 
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionEntity
+import com.example.app.data.local.ExerciseSetAnalysisEntity
 import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SessionWithReps
 import kotlinx.coroutines.CancellationException
@@ -35,8 +36,8 @@ interface ExerciseSessionRemote {
 }
 
 /**
- * Supabase side of exercise sessions. See supabase/migrations/20261118000000_exercise_sessions.sql
- * and 20261126000000_exercise_sets.sql (sets).
+ * Supabase side of exercise sessions. See supabase/migrations/20261118000000_exercise_sessions.sql,
+ * 20261126000000_exercise_sets.sql (sets) and 20261129000000_set_analysis.sql (set analysis).
  * The server takes the patient id from the session JWT; the app never sends it for writes.
  */
 class ExerciseRemoteRepository : ExerciseSessionRemote {
@@ -60,6 +61,7 @@ class ExerciseRemoteRepository : ExerciseSessionRemote {
             buildJsonObject {
                 put("p_session", ExerciseJson.sessionToJson(session.session))
                 put("p_reps", ExerciseJson.repsToJson(session.reps))
+                put("p_analysis", ExerciseJson.analysesToJson(session.analyses))
             },
         )
     }
@@ -126,6 +128,20 @@ object ExerciseJson {
         }
     }
 
+    /** One entry per stored set analysis, as jsonb. A row whose text is not a JSON object is left out. */
+    fun analysesToJson(analyses: List<ExerciseSetAnalysisEntity>): JsonArray = buildJsonArray {
+        analyses.forEach { a ->
+            val analysis = runCatching { Json.parseToJsonElement(a.json) }.getOrNull() as? JsonObject ?: return@forEach
+            add(
+                buildJsonObject {
+                    put("set_type", a.setType)
+                    put("set_index", a.setIndex)
+                    put("analysis", analysis)
+                },
+            )
+        }
+    }
+
     fun sessions(json: JsonElement, patientId: String): RemoteSessions {
         val o = json as? JsonObject ?: error("Unexpected response from server")
         if (o.string("result") != "ok") return RemoteSessions.NoAccess
@@ -184,7 +200,18 @@ object ExerciseJson {
                     flags = r.int("flags") ?: 0,
                 )
             }
-            SessionWithReps(session, reps)
+            // A server without the set-analysis migration returns no "set_analysis".
+            val analyses = (s["set_analysis"] as? JsonArray).orEmpty().mapNotNull { aItem ->
+                val a = aItem as? JsonObject ?: return@mapNotNull null
+                val analysis = a["analysis"] as? JsonObject ?: return@mapNotNull null
+                ExerciseSetAnalysisEntity(
+                    sessionId = id,
+                    setType = a.string("set_type") ?: return@mapNotNull null,
+                    setIndex = a.int("set_index") ?: 1,
+                    json = analysis.toString(),
+                )
+            }
+            SessionWithReps(session, reps, analyses)
         }
         return RemoteSessions.Ok(list)
     }

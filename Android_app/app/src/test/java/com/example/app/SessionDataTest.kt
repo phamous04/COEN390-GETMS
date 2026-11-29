@@ -5,6 +5,7 @@ import com.example.app.data.SessionMetrics
 import com.example.app.data.WeeklyActivity
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionEntity
+import com.example.app.data.local.ExerciseSetAnalysisEntity
 import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SessionWithReps
 import com.example.app.data.local.SetType
@@ -146,6 +147,34 @@ class SessionDataTest {
         assertEquals(reps.map { it.copy(sessionId = s.id) }, back.reps)
     }
 
+    /** The set analyses travel as jsonb next to the reps and come back attached to their session. */
+    @Test
+    fun setAnalysisJsonRoundTrip() {
+        val id = "6f1c2d3e-0000-4000-8000-000000000001"
+        val analyses = listOf(
+            ExerciseSetAnalysisEntity(id, SetType.REFERENCE, 1, """{"v":1,"rep_count":1}"""),
+            ExerciseSetAnalysisEntity(id, SetType.EXERCISE, 2, """{"v":1,"rep_count":5}"""),
+            ExerciseSetAnalysisEntity(id, SetType.EXERCISE, 3, "damaged"),
+        )
+        // The stored text is sent as a JSON object, not as a string; a row that is not JSON is left out.
+        val sent = ExerciseJson.analysesToJson(analyses)
+        assertEquals(
+            """[{"set_type":"reference","set_index":1,"analysis":{"v":1,"rep_count":1}},""" +
+                """{"set_type":"exercise","set_index":2,"analysis":{"v":1,"rep_count":5}}]""",
+            sent.toString(),
+        )
+
+        // Shape returned by get_exercise_sessions(): "set_analysis" next to "reps".
+        val s = session(id, SessionStatus.COMPLETED, LocalDateTime.of(2026, 11, 16, 10, 0))
+        val sessionJson = JsonObjectPlus(JsonObjectPlus(ExerciseJson.sessionToJson(s), "reps", JsonArray(emptyList())), "set_analysis", sent)
+        val response = buildJsonObject {
+            put("result", "ok")
+            put("sessions", JsonArray(listOf(sessionJson)))
+        }
+        val parsed = ExerciseJson.sessions(Json.parseToJsonElement(response.toString()), "p1") as RemoteSessions.Ok
+        assertEquals(analyses.take(2), parsed.sessions.single().analyses)
+    }
+
     /** A server (or a session) from before the sets migration has no set fields: it is one set. */
     @Test
     fun sessionJsonWithoutSetFieldsIsOneSet() {
@@ -160,6 +189,8 @@ class SessionDataTest {
         assertEquals(listOf(1, 1), completed.reps.map { it.setIndex })
         assertEquals(1, interrupted.session.setsPlanned)
         assertEquals(0, interrupted.session.setsCompleted)
+        // Nor does it return set analyses.
+        assertTrue(completed.analyses.isEmpty())
     }
 
     @Test

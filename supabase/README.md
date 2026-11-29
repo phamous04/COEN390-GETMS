@@ -165,6 +165,23 @@ Apply it **before** installing an app build that records sets. Without it the pr
 still answers `saved`, but it silently drops every rep of set 2 (same `rep_index` as set 1), and a saved session is
 never updated afterwards.
 
+**Set analysis.** Then run [migrations/20261129000000_set_analysis.sql](./migrations/20261129000000_set_analysis.sql)
+(safe to re-run, no row is changed). After the reference curl and after every set, the app analyses the recording
+and stores the result with the session, because the curves cannot be recomputed later without the raw EMG file:
+
+- `exercise_set_analysis`: one row per analysed set, keyed `(session_id, set_type, set_index)` like the reps
+  (`reference` / 1 is the healthy arm's curl). `analysis` is jsonb: `activation` holds 101-point curves in % MVC over
+  0–100 % of the movement (`mean` and `sd` across the set's reps), `stability` the 0–100 score with the form
+  penalties, CVs and clean-rep ratio it is made of, `velocity` the mean angular velocity and tempo, `reps` the
+  per-rep values, and `v` the format version. Same read-only RLS as the other exercise tables.
+- `save_exercise_session(p_session, p_reps, p_analysis)`: the third argument is optional, so an older app build
+  keeps working. The two-argument function is dropped, because the API could not choose between the two.
+- `get_exercise_sessions` returns `set_analysis` (`set_type`, `set_index`, `analysis`) with every session.
+
+Apply it **before** installing an app build that records the analysis. Without it that build's uploads fail
+("Exercise history isn't set up on the server yet") and the sessions stay "Saved on phone"; nothing is lost, and
+they upload on the next sync once the file is applied. Sessions uploaded by an older build have no analysis.
+
 **Checking the rules** (SQL editor, replace the UUIDs). Each `set` simulates a signed-in user:
 
 ```sql

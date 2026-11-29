@@ -8,7 +8,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.app.data.local.AppDatabase
 import com.example.app.data.local.ExerciseSessionEntity
+import com.example.app.data.local.ExerciseSetAnalysisEntity
 import com.example.app.data.local.RecordingStatus
+import com.example.app.data.local.SetType
 import com.example.app.data.local.UploadStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -25,7 +27,7 @@ import java.util.UUID
 /**
  * Two branches each shipped a "version 2" database. Every installed shape must reach v3 with its
  * rows intact: v1, offline-recordings v2, and exercise-sessions v2. From v3, the exercise tables
- * move on to v4 (sets). [open] then takes each database to the current version.
+ * move on to v4 (sets) and v5 (set analysis). [open] then takes each database to the current version.
  */
 @RunWith(AndroidJUnit4::class)
 class DatabaseMergeMigrationTest {
@@ -160,6 +162,41 @@ class DatabaseMergeMigrationTest {
             // The rebuilt key takes a second set next to the migrated reps.
             dao.insertReps(listOf(done.exerciseReps.first().copy(setIndex = 2, romX10 = 700)))
             assertEquals(listOf(900, 950, 700), dao.observeSession("done", "p1").first()!!.exerciseReps.map { it.romX10 })
+        } finally { db.close() }
+    }
+
+    /** v4 → v5 only adds `exercise_set_analysis`: sessions and reps stay, and a set's analysis is stored with its session. */
+    @Test fun v4ReachesV5AddingSetAnalysis() = runBlocking {
+        val name = name()
+        helper.createDatabase(name, 4).use {
+            it.execSQL(
+                "INSERT INTO exercise_sessions (id, patientId, exerciseType, exercisingArm, referenceArm, status, createdAtMillis, " +
+                    "repCount, cleanRepCount, targetReps, setsPlanned, setsCompleted, emgPacketsReceived, emgPacketsLost, " +
+                    "deviceErrorFlags, synced, updatedAtMillis) " +
+                    "VALUES ('s1', 'p1', 'bicep_curl', 'right', 'left', 'completed', 5000, 2, 2, 5, 2, 2, 0, 0, 0, 1, 5000)",
+            )
+            it.execSQL("INSERT INTO exercise_reps VALUES ('s1', 'exercise', 2, 1, 0, 1500, 900, 400, 200, 3, 2, 1, 1)")
+        }
+        helper.runMigrationsAndValidate(name, 5, true, *AppDatabase.ALL_MIGRATIONS).close()
+        val db = open(name)
+        try {
+            val dao = db.exerciseSessionDao()
+            val migrated = dao.observeSession("s1", "p1").first()!!
+            assertEquals(listOf(2), migrated.reps.map { it.setIndex })
+            assertTrue(migrated.analyses.isEmpty())
+
+            dao.upsertAnalysis(ExerciseSetAnalysisEntity("s1", SetType.EXERCISE, 2, """{"v":1,"rep_count":1}"""))
+            // Analysing the same set again replaces its row; restoring from the server never does.
+            dao.upsertAnalysis(ExerciseSetAnalysisEntity("s1", SetType.EXERCISE, 2, """{"v":1,"rep_count":2}"""))
+            dao.insertAnalysesIfAbsent(listOf(ExerciseSetAnalysisEntity("s1", SetType.EXERCISE, 2, """{"v":1,"rep_count":3}""")))
+            assertEquals(2, dao.observeSession("s1", "p1").first()!!.analysis(SetType.EXERCISE, 2)!!.repCount)
+
+            // The analysis goes with its session (sign-out removes the synced copies).
+            dao.deleteSynced()
+            db.query("SELECT COUNT(*) FROM exercise_set_analysis", null).use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0, c.getInt(0))
+            }
         } finally { db.close() }
     }
 }

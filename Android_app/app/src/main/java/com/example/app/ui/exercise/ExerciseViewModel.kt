@@ -2,6 +2,7 @@ package com.example.app.ui.exercise
 
 import android.app.Application
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.app.RecordingApplication
@@ -13,11 +14,20 @@ import com.example.app.ble.GattConstants
 import com.example.app.ble.RepEvent
 import com.example.app.ble.RepFlags
 import com.example.app.data.ExerciseSessionRepository
+import com.example.app.data.analysis.AnalysisJson
+import com.example.app.data.analysis.ArmCalibration
+import com.example.app.data.analysis.SampleBuffer
+import com.example.app.data.analysis.SetAnalysis
+import com.example.app.data.analysis.SetAnalyzer
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionEntity
+import com.example.app.data.local.ExerciseSetAnalysisEntity
 import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SetType
+import com.example.app.data.local.toMeasure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -27,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class Arm(val db: String, val label: String) {
@@ -84,6 +95,10 @@ data class ExerciseUiState(
     val referenceRep: RepEvent? = null,
     val referenceCalibration: CalibrationValues? = null,
     val exerciseCalibration: CalibrationValues? = null,
+    /** Analysis of the reference curl; its activation curve is the healthy-arm line of the charts. */
+    val referenceAnalysis: SetAnalysis? = null,
+    /** Analysis of the exercising-arm set that just ended, shown during the rest. */
+    val setAnalysis: SetAnalysis? = null,
     /** Reps / clean reps of the set being recorded, or of the set that just ended (the firmware counts per START). */
     val repCount: Int = 0,
     val cleanCount: Int = 0,
@@ -132,6 +147,11 @@ data class CalibrationValues(val romRefX10: Int, val mvcMv: Int, val baselineMv:
  * that confirms it, so no conflicting or repeated commands are sent. Reps are written to Room as
  * they arrive, so an interruption never loses recorded reps. The firmware restarts rep_index at
  * every START, so each rep is stored under its set ([SetProgress]).
+ *
+ * Every START (the reference curl and each set) is also captured twice: the raw EMG stream goes
+ * to a durable file for the clinician ([sensorRecorder]), and the envelope is kept in memory
+ * ([emgBuffer]) for the analysis that runs when that recording ends ([SetAnalyzer]) and is stored
+ * with the session.
  */
 class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
     private val ble = BleManager.get(app)
@@ -169,8 +189,13 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
     /** The set whose Rep Events are being stored; null between sets, so a late replay is never filed under the next set. */
     private var recordingSet: Int? = null
     private var lastExerciseRepIndex = 0
-    private var exerciseRepsStored = mutableSetOf<Int>()
+    /** Rep Events of the set being recorded, by rep_index: what is stored, and what its analysis is made from. */
+    private var setReps = mutableMapOf<Int, RepEvent>()
     private var lastEmgSeq = -1
+    /** EMG envelope streamed since the last START (reference curl or set), until its analysis takes it. */
+    private var emgBuffer = SampleBuffer()
+    /** The raw capture of the reference curl is running (this flow started it, so it also ends it). */
+    private var referenceCapture = false
     // Per session.
     private var emgReceived = 0L
     private var emgLost = 0L
@@ -197,7 +222,11 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { ble.connectedDeviceName.collect { n -> _state.update { it.copy(deviceName = n ?: it.deviceName) } } }
         viewModelScope.launch {
             ble.emgPackets.collect { packet ->
-                if (_state.value.step != FlowStep.RECORDING) return@collect
+                val step = _state.value.step
+                if (step != FlowStep.RECORDING && step != FlowStep.REFERENCE_RECORD) return@collect
+                packet.samples.forEach { emgBuffer.add(it.timestampUs, it.channelA.toFloat()) }
+                // Stream quality is reported for the exercising arm only.
+                if (step != FlowStep.RECORDING) return@collect
                 emgReceived++
                 if (lastEmgSeq >= 0) emgLost += ((packet.sequence - lastEmgSeq - 1) and 0xFFFF)
                 lastEmgSeq = packet.sequence
@@ -295,8 +324,18 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         when (s.step) {
             FlowStep.REFERENCE_CALIBRATION, FlowStep.EXERCISE_CALIBRATION ->
                 _state.update { it.copy(calibration = CalibrationProgress(), error = null) }
-            FlowStep.TUTORIAL, FlowStep.REFERENCE_RECORD, FlowStep.REFERENCE_REVIEW ->
-                _state.update { it.copy(step = FlowStep.REFERENCE_CALIBRATION, calibration = CalibrationProgress(), referenceRep = null, error = null) }
+            FlowStep.TUTORIAL, FlowStep.REFERENCE_RECORD, FlowStep.REFERENCE_REVIEW -> {
+                stopReferenceCapture("The healthy arm was calibrated again.")
+                _state.update {
+                    it.copy(
+                        step = FlowStep.REFERENCE_CALIBRATION,
+                        calibration = CalibrationProgress(),
+                        referenceRep = null,
+                        referenceAnalysis = null,
+                        error = null,
+                    )
+                }
+            }
             FlowStep.READY ->
                 _state.update { it.copy(step = FlowStep.EXERCISE_CALIBRATION, calibration = CalibrationProgress(), exerciseCalibration = null, error = null) }
             else -> Unit
@@ -367,7 +406,8 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         }
         val sessionId = s.sessionId
         db { repo.clearSet(sessionId, SetType.REFERENCE) }
-        _state.update { it.copy(step = FlowStep.REFERENCE_RECORD, referenceRep = null) }
+        emgBuffer = SampleBuffer()
+        _state.update { it.copy(step = FlowStep.REFERENCE_RECORD, referenceRep = null, referenceAnalysis = null) }
         send(Pending.Start(now()), "Starting…", 6_000) { ble.startRecording() }
     }
 
@@ -460,6 +500,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         if (s.step == FlowStep.RECORDING || s.step == FlowStep.FINISHING || s.betweenSets) return
         if (s.deviceState == DeviceState.CALIBRATING && s.connected) ble.stopRecording() // STOP cancels a calibration
         if (s.deviceState == DeviceState.RECORDING && s.connected) ble.stopRecording()
+        stopReferenceCapture("The session was left before the exercising arm was recorded.")
         val patient = patientId
         resetState()
         if (patient != null) viewModelScope.launch { repo.closeStale(patient, currentSessionId = _state.value.sessionId) }
@@ -499,7 +540,13 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
             is Pending.Start -> if (status.deviceState == DeviceState.RECORDING) {
                 clearPending()
                 _state.update { it.copy(waiting = null) }
-                if (s.step == FlowStep.READY || s.step == FlowStep.REST_BETWEEN_SETS) onExerciseRecordingStarted(status)
+                if (s.step == FlowStep.READY || s.step == FlowStep.REST_BETWEEN_SETS) {
+                    onExerciseRecordingStarted(status)
+                } else if (s.step == FlowStep.REFERENCE_RECORD) {
+                    // The clinician gets the reference curl's raw EMG as well, in its own file.
+                    referenceCapture = true
+                    startRawCapture("Bicep Curl · Reference", s.referenceArm)
+                }
             }
             is Pending.Stop -> if (status.deviceState == DeviceState.STOPPED) {
                 clearPending()
@@ -528,6 +575,9 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 else -> Unit
             }
         }
+
+        // The reference recording ended without our STOP being answered (e.g. it timed out).
+        if (pending == null && status.deviceState != DeviceState.RECORDING) stopReferenceCapture(null)
     }
 
     private fun onDeviceError(status: DeviceStatus) {
@@ -539,8 +589,10 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
             FlowStep.REFERENCE_CALIBRATION, FlowStep.EXERCISE_CALIBRATION ->
                 // The firmware drops the calibration on a failed step: start this arm over at step 1.
                 _state.update { it.copy(calibration = CalibrationProgress(), waiting = null, error = message) }
-            FlowStep.TUTORIAL, FlowStep.REFERENCE_RECORD ->
+            FlowStep.TUTORIAL, FlowStep.REFERENCE_RECORD -> {
+                stopReferenceCapture("Wearable error: $message")
                 _state.update { it.copy(waiting = null, error = "$message Calibrate the healthy arm again.") }
+            }
             FlowStep.READY ->
                 _state.update { it.copy(waiting = null, error = message) }
             FlowStep.RECORDING -> interrupt("Wearable error: $message")
@@ -565,8 +617,8 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
             }
             FlowStep.RECORDING, FlowStep.FINISHING -> {
                 val set = recordingSet ?: return
-                if (rep.repIndex in exerciseRepsStored) return
-                exerciseRepsStored += rep.repIndex
+                if (rep.repIndex in setReps) return
+                setReps[rep.repIndex] = rep
                 lastExerciseRepIndex = maxOf(lastExerciseRepIndex, rep.repIndex)
                 db { repo.addReps(listOf(rep.toEntity(sessionId, SetType.EXERCISE, setIndex = set))) }
                 _state.update { it.copy(repCount = maxOf(it.repCount, rep.repIndex)) }
@@ -576,10 +628,21 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onReferenceStopped() {
-        if (_state.value.referenceRep != null) {
-            _state.update { it.copy(step = FlowStep.REFERENCE_REVIEW, error = null) }
-        } else {
+        val rep = _state.value.referenceRep
+        stopReferenceCapture(if (rep == null) "No reference curl was counted." else null)
+        if (rep == null) {
             _state.update { it.copy(error = "No curl was detected. Curl fully up and back down, slowly, then try again.") }
+            return
+        }
+        _state.update { it.copy(step = FlowStep.REFERENCE_REVIEW, error = null) }
+        val emg = takeEmg()
+        val calibration = _state.value.referenceCalibration
+        viewModelScope.launch {
+            val analysis = analyze(emg, SetType.REFERENCE, setIndex = 1, listOf(rep), calibration) ?: return@launch
+            // Recorded again (or the flow left) meanwhile: that curl gets its own analysis.
+            if (_state.value.referenceRep !== rep) return@launch
+            storeAnalysis(SetType.REFERENCE, setIndex = 1, analysis)
+            _state.update { it.copy(referenceAnalysis = analysis) }
         }
     }
 
@@ -590,8 +653,9 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         startElapsed = SystemClock.elapsedRealtime()
         recordingSet = set
         lastExerciseRepIndex = 0
-        exerciseRepsStored = mutableSetOf()
+        setReps = mutableMapOf()
         lastEmgSeq = -1
+        emgBuffer = SampleBuffer()
         // startedAtMillis is the first set's START.
         session = session?.let { it.copy(startedAtMillis = it.startedAtMillis ?: now, targetReps = status.targetReps, updatedAtMillis = now) }
         persist()
@@ -604,20 +668,14 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 targetReps = status.targetReps,
                 restSecondsLeft = 0,
                 confirmNextSet = false,
+                setAnalysis = null,
                 error = null,
             )
         }
         // Also keep the raw EMG stream of this set in a durable local file, linked to the session id
         // and uploaded to Storage in the background: one file per set, named after it, because the
-        // EMG seq and t0_us restart with the set. Capture only; it never sends START/STOP.
-        _state.value.exercisingArm?.let { arm ->
-            sensorRecorder.start(
-                exercise = "Bicep Curl · Set $set",
-                arm = if (arm == Arm.LEFT) "Left" else "Right",
-                controlDevice = false,
-                sessionId = _state.value.sessionId,
-            )
-        }
+        // EMG seq and t0_us restart with the set.
+        startRawCapture("Bicep Curl · Set $set", _state.value.exercisingArm)
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
             while (isActive && _state.value.step == FlowStep.RECORDING) {
@@ -636,6 +694,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // Before the next START: the device only keeps the reps since its last START.
             recoverMissingReps(status.repCount)
+            analyzeRecordedSet()
             recordingSet = null
             val reps = maxOf(_state.value.repCount, status.repCount)
             val (sets, after) = before.setStopped(reps, status.cleanCount, status.targetReps, stoppedByUser)
@@ -661,6 +720,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         if (!closeRunningSet(captureNote = reason, waiting = "Saving session…")) return
         viewModelScope.launch {
             recoverMissingReps(_state.value.repCount)
+            analyzeRecordedSet()
             recordingSet = null
             _state.update { it.copy(sets = it.sets.setInterrupted(it.repCount, it.cleanCount)) }
             saveSession(interruption = reason)
@@ -687,10 +747,89 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
      * so a gap in the set that just ended is recovered once, while they are still there.
      */
     private suspend fun recoverMissingReps(expected: Int) {
-        val missing = (1..expected).any { it !in exerciseRepsStored }
+        val missing = (1..expected).any { it !in setReps }
         if (missing && _state.value.connected) {
             ble.requestReps(1)
             delay(1_500)
+        }
+    }
+
+    // --- Analysis and raw capture ---------------------------------------------------------------
+
+    /**
+     * Durable raw capture of what the wearable streams from now on, in its own file (the EMG seq
+     * and t0_us restart at every START). Capture only: it never sends START or STOP.
+     */
+    private fun startRawCapture(label: String, arm: Arm?) {
+        arm ?: return
+        sensorRecorder.start(
+            exercise = label,
+            arm = if (arm == Arm.LEFT) "Left" else "Right",
+            controlDevice = false,
+            sessionId = _state.value.sessionId,
+        )
+    }
+
+    /** Ends the reference curl's raw capture, if this flow started one. [reason] is why it is not a normal recording. */
+    private fun stopReferenceCapture(reason: String?) {
+        if (!referenceCapture) return
+        referenceCapture = false
+        sensorRecorder.stop(reason)
+    }
+
+    /** Hands over the envelope of the recording that just ended; the next START fills a new buffer. */
+    private fun takeEmg(): SampleBuffer = emgBuffer.also { emgBuffer = SampleBuffer() }
+
+    /**
+     * The analysis of the set that just ended ([recordingSet]), stored before the session is saved
+     * and uploaded. Runs once its missing reps have been recovered, so they are part of it.
+     */
+    private suspend fun analyzeRecordedSet() {
+        val set = recordingSet ?: return
+        val sessionId = _state.value.sessionId
+        val analysis = analyze(takeEmg(), SetType.EXERCISE, set, setReps.values.toList(), _state.value.exerciseCalibration) ?: return
+        if (_state.value.sessionId != sessionId) return
+        storeAnalysis(SetType.EXERCISE, set, analysis)
+        _state.update { it.copy(setAnalysis = analysis) }
+    }
+
+    /**
+     * Per-rep and per-set analysis of one START: [reps] are its Rep Events, [emg] the envelope
+     * streamed meanwhile, [calibration] that of the arm wearing the ReBand. Null without a counted
+     * rep. It must never keep a session from being saved, so a failure is logged, not thrown.
+     */
+    private suspend fun analyze(
+        emg: SampleBuffer,
+        setType: String,
+        setIndex: Int,
+        reps: List<RepEvent>,
+        calibration: CalibrationValues?,
+    ): SetAnalysis? {
+        if (reps.isEmpty()) return null
+        val sessionId = _state.value.sessionId
+        val measures = reps.sortedBy { it.repIndex }.map { it.toEntity(sessionId, setType, setIndex).toMeasure() }
+        val arm = calibration?.let { ArmCalibration(baselineMv = it.baselineMv, mvcMv = it.mvcMv) }
+        return try {
+            withContext(Dispatchers.Default) { SetAnalyzer.analyze(measures, emg, arm) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Analysis of $setType set $setIndex failed", e)
+            null
+        }
+    }
+
+    /** Queued behind the session row and the reps, like every other Room write of the flow. */
+    private fun storeAnalysis(setType: String, setIndex: Int, analysis: SetAnalysis) {
+        val row = ExerciseSetAnalysisEntity(_state.value.sessionId, setType, setIndex, AnalysisJson.encode(analysis))
+        db {
+            try {
+                repo.saveAnalysis(row)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Analysis of $setType set $setIndex not stored", e)
+            }
         }
     }
 
@@ -865,9 +1004,11 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         tickerJob?.cancel()
         restJob?.cancel()
         clearPending()
+        stopReferenceCapture("The session was reset.")
         session = null
         recordingSet = null
-        exerciseRepsStored = mutableSetOf()
+        setReps = mutableMapOf()
+        emgBuffer = SampleBuffer()
         lastExerciseRepIndex = 0
         recordedMs = 0
         lastSetEndedAtMillis = null
@@ -901,4 +1042,8 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         planeDeg = planeDeg,
         flags = flags and RepFlags.PERSISTED_MASK,
     )
+
+    private companion object {
+        const val TAG = "ExerciseFlow"
+    }
 }

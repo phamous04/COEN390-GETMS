@@ -39,6 +39,7 @@ import com.example.app.data.local.SessionWithReps
 import com.example.app.ui.components.PrimaryButton
 import com.example.app.ui.components.ReBandCard
 import com.example.app.ui.history.SessionDetailContent
+import com.example.app.ui.history.SetAnalysisCard
 import com.example.app.ui.pairing.ConfirmDialog
 import com.example.app.ui.pairing.LoadingBlock
 import com.example.app.ui.pairing.MessageBanner
@@ -279,6 +280,11 @@ private fun ReferenceReviewStep(state: ExerciseUiState, vm: ExerciseViewModel) {
     val warnings = SessionMetrics.flagNotes(rep.flags)
     MessageBanner("Reference curl captured.", isError = false)
     ReferenceMeasurements(rep, state.referenceCalibration)
+    val reference = state.referenceAnalysis
+    val arms = state.exercisingArm
+    if (reference?.activation != null && arms != null) {
+        SetAnalysisCard("Healthy-arm muscle activation", arms.db, arms.other.db, set = null, reference = reference)
+    }
     if (warnings.isNotEmpty()) {
         MessageBanner("The wearable flagged this curl: ${warnings.joinToString(", ")}. Consider recording it again.", isError = true)
     }
@@ -420,6 +426,18 @@ private fun RestStep(state: ExerciseUiState, vm: ExerciseViewModel, onEndSession
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     OutlineAction("End session", MaterialTheme.colorScheme.error, onEndSession, Modifier.fillMaxWidth(), enabled = state.waiting == null)
+    // The set that just ended against the healthy arm, to read during the rest.
+    val arm = state.exercisingArm
+    val analysis = state.setAnalysis
+    if (arm != null && analysis != null) {
+        SetAnalysisCard(
+            "Set ${state.currentSet - 1} against your healthy arm",
+            arm.db,
+            arm.other.db,
+            set = analysis,
+            reference = state.referenceAnalysis,
+        )
+    }
 }
 
 @Composable

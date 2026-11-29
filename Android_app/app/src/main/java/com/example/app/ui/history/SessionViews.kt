@@ -18,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,10 +31,13 @@ import com.example.app.ble.DeviceErrorFlags
 import com.example.app.data.DayActivity
 import com.example.app.data.SessionMetrics
 import com.example.app.data.WeeklyActivity
+import com.example.app.data.analysis.RepAnalysis
+import com.example.app.data.analysis.SetAnalysis
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseType
 import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SessionWithReps
+import com.example.app.data.local.SetType
 import com.example.app.ui.components.ReBandCard
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.exercise.Arm
@@ -48,6 +52,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.roundToInt
 
 // --- Formatting ------------------------------------------------------------------------------
 
@@ -155,7 +160,13 @@ fun SessionDetailContent(data: SessionWithReps) {
         }
     }
     ComparisonSection(data)
-    RepetitionSection("Healthy-arm reference curl", listOfNotNull(data.referenceRep), emptyText = "No reference curl was saved.")
+    AnalysisSections(data)
+    RepetitionSection(
+        "Healthy-arm reference curl",
+        listOfNotNull(data.referenceRep),
+        emptyText = "No reference curl was saved.",
+        analysis = remember(data) { data.analysis(SetType.REFERENCE) },
+    )
     ExerciseSetSections(data)
     QualitySection(data)
 }
@@ -166,7 +177,12 @@ private fun ExerciseSetSections(data: SessionWithReps) {
     val sets = data.exerciseSets
     val setCount = maxOf(data.session.setsPlanned, sets.keys.maxOrNull() ?: 0)
     if (setCount <= 1) {
-        RepetitionSection("Exercising-arm repetitions", data.exerciseReps, emptyText = "No repetitions were counted.")
+        RepetitionSection(
+            "Exercising-arm repetitions",
+            data.exerciseReps,
+            emptyText = "No repetitions were counted.",
+            analysis = remember(data) { data.analysis(SetType.EXERCISE) },
+        )
         return
     }
     for (set in 1..setCount) {
@@ -180,12 +196,13 @@ private fun ExerciseSetSections(data: SessionWithReps) {
                 "${summary.repCount} ${if (summary.repCount == 1) "rep" else "reps"} · ${summary.cleanCount} clean · " +
                     "mean range ${SessionMetrics.format(summary.meanRomDeg, SessionMetrics.MetricUnit.DEGREES)}"
             },
+            analysis = remember(data, set) { data.analysis(SetType.EXERCISE, set) },
         )
     }
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
+internal fun InfoRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -240,7 +257,14 @@ fun ComparisonSection(data: SessionWithReps) {
 }
 
 @Composable
-fun RepetitionSection(title: String, reps: List<ExerciseRepEntity>, emptyText: String, summary: String? = null) {
+fun RepetitionSection(
+    title: String,
+    reps: List<ExerciseRepEntity>,
+    emptyText: String,
+    summary: String? = null,
+    /** The set's stored analysis: adds each rep's stability score and mean velocity. */
+    analysis: SetAnalysis? = null,
+) {
     ReBandCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
@@ -252,14 +276,14 @@ fun RepetitionSection(title: String, reps: List<ExerciseRepEntity>, emptyText: S
             }
             reps.forEachIndexed { i, r ->
                 if (i > 0) HorizontalDivider()
-                RepRow(r)
+                RepRow(r, analysis?.reps?.firstOrNull { it.repIndex == r.repIndex })
             }
         }
     }
 }
 
 @Composable
-private fun RepRow(r: ExerciseRepEntity) {
+private fun RepRow(r: ExerciseRepEntity, analysis: RepAnalysis?) {
     val clean = r.flags and com.example.app.ble.RepFlags.CLEAN != 0
     Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -280,6 +304,14 @@ private fun RepRow(r: ExerciseRepEntity) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        analysis?.let {
+            Text(
+                "Stability ${it.stability.roundToInt()} of 100 · mean velocity " +
+                    SessionMetrics.format(it.meanVelocityDegPerS, SessionMetrics.MetricUnit.DEGREES_PER_SECOND),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         SessionMetrics.flagNotes(r.flags).takeIf { it.isNotEmpty() }?.let {
             Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Orange)
         }
