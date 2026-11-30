@@ -151,6 +151,8 @@ class RecordingRepositoryTest {
         override suspend fun update(recording: RecordingEntity) { check(recording.id in records); records[recording.id] = recording }
         override suspend fun get(id: String) = records[id]
         override suspend fun getAll() = records.values.toList()
+        override suspend fun forSession(sessionId: String, userId: String) =
+            records.values.filter { it.sessionId == sessionId && it.userId == userId }.sortedBy { it.startedAtMillis }
         override suspend fun uploadableIds(userId: String) = records.values.filter {
             it.userId == userId && it.recordingStatus in setOf(RecordingStatus.COMPLETED, RecordingStatus.INTERRUPTED) &&
                 it.uploadStatus != UploadStatus.UPLOADED

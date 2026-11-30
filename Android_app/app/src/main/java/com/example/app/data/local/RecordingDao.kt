@@ -23,6 +23,10 @@ interface RecordingDao {
     @Query("SELECT * FROM recordings ORDER BY startedAtMillis")
     suspend fun getAll(): List<RecordingEntity>
 
+    /** The raw files of one exercise session (they share its id), oldest first. */
+    @Query("SELECT * FROM recordings WHERE sessionId = :sessionId AND userId = :userId ORDER BY startedAtMillis")
+    suspend fun forSession(sessionId: String, userId: String): List<RecordingEntity>
+
     @Query("SELECT id FROM recordings WHERE userId = :userId AND recordingStatus IN ('COMPLETED', 'INTERRUPTED') AND uploadStatus IN ('PENDING', 'FAILED', 'UPLOADING')")
     suspend fun uploadableIds(userId: String): List<String>
 

@@ -38,7 +38,8 @@ data class SessionSyncStatus(val running: Boolean = false, val lastError: String
 /**
  * Exercise sessions: Room is the patient's source of truth (works offline, survives restarts),
  * Supabase is the shared copy that assigned clinicians read. Finished sessions are uploaded with
- * [syncPending]; the server ignores ids it already has, so retries never duplicate a session.
+ * [syncPending], together with the ids of their raw sensor files; the server ignores ids it
+ * already has, so retries never duplicate a session.
  * [restoreFromServer] brings the server copy back after a sign-in or reinstall.
  *
  * [currentUserId] is the account whose JWT the server calls would use right now. It is only read
@@ -50,6 +51,8 @@ class ExerciseSessionRepository(
     private val configured: () -> Boolean,
     private val currentUserId: () -> String?,
     private val log: (String, Throwable) -> Unit = { _, _ -> },
+    /** The raw sensor files of a session of this patient, sent with it so a clinician can find them. */
+    private val recordingsOf: suspend (sessionId: String, patientId: String) -> List<SessionRecording> = { _, _ -> emptyList() },
 ) {
     private val syncLock = Mutex()
 
@@ -121,7 +124,7 @@ class ExerciseSessionRepository(
                     continue
                 }
                 try {
-                    remote.save(session)
+                    remote.save(session, recordingsOf(session.session.id, patientId))
                     dao.markSynced(session.session.id, session.session.updatedAtMillis)
                 } catch (e: CancellationException) {
                     throw e
@@ -207,12 +210,14 @@ class ExerciseSessionRepository(
         private var instance: ExerciseSessionRepository? = null
 
         fun get(context: Context): ExerciseSessionRepository = instance ?: synchronized(this) {
+            val recordings = AppDatabase.get(context).recordingDao()
             instance ?: ExerciseSessionRepository(
                 dao = AppDatabase.get(context).exerciseSessionDao(),
                 remote = ExerciseRemoteRepository(),
                 configured = { SupabaseProvider.configured },
                 currentUserId = { SupabaseProvider.auth.currentUserOrNull()?.id },
                 log = { message, error -> Log.w(TAG, message, error) },
+                recordingsOf = { sessionId, patientId -> SessionRecordings.of(recordings.forSession(sessionId, patientId)) },
             ).also { instance = it }
         }
     }

@@ -44,6 +44,9 @@ timestamp prefix is the order). Every file is safe to re-run:
 2. [20261117000000_auto_verify_clinicians.sql](./migrations/20261117000000_auto_verify_clinicians.sql) (section 6)
 3. [20261118000000_exercise_sessions.sql](./migrations/20261118000000_exercise_sessions.sql) (section 7)
 4. [20261118000001_recording_upload_upserts.sql](./migrations/20261118000001_recording_upload_upserts.sql) (section 5)
+5. [20261126000000_exercise_sets.sql](./migrations/20261126000000_exercise_sets.sql) (section 7, "Sets")
+6. [20261129000000_set_analysis.sql](./migrations/20261129000000_set_analysis.sql) (section 7, "Set analysis")
+7. [20261130000000_session_recordings.sql](./migrations/20261130000000_session_recordings.sql) (section 7, "Raw recordings")
 
 The app does not create or check any of this itself, so a skipped file only shows up as a feature failing at run
 time. Without file 3 the app cannot upload or restore exercise sessions: History still shows what is on the phone,
@@ -87,7 +90,8 @@ Recordings are saved offline and uploaded by WorkManager to
 to install the owner-scoped Storage UPDATE policy required for idempotent retries.
 Use this migration rather than rerunning the baseline setup, which replaces the clinician signup trigger function.
 The archive includes session metadata, sensor packets and a completion footer;
-no separate server recordings table is required by this feature.
+uploading needs no server table. Which file belongs to which set of an exercise session is recorded
+separately, with the session (section 7, "Raw recordings").
 See [offline recording behavior and format](../Android_app/OFFLINE_RECORDINGS.md).
 
 ## 6. Clinician–patient pairing
@@ -121,9 +125,11 @@ update public.profiles set clinician_verified_at = null where email = 'doctor@ex
 
 Set it back to `now()` to turn them on again.
 
-**Signed URLs.** Revoking access blocks new reads immediately, but a signed URL that was already issued stays valid
-until it expires. When recording download is built, create signed URLs only at the moment of viewing, with
-`expiresIn` of 60 seconds or less, and never store them.
+**Reading recordings.** The clinician's raw EMG viewer downloads a file with the clinician's own token
+(`GET /storage/v1/object/authenticated/recordings/<patient_id>/<recording_id>.getms`), so the policy above is checked
+on every download and access ends with the assignment. It creates no signed URL. If signed URLs are ever used
+instead: revoking access blocks new reads immediately, but a signed URL that was already issued stays valid until it
+expires, so create them only at the moment of viewing, with `expiresIn` of 60 seconds or less, and never store them.
 
 ## 7. Exercise sessions (Bicep Curl history)
 
@@ -181,6 +187,28 @@ and stores the result with the session, because the curves cannot be recomputed 
 Apply it **before** installing an app build that records the analysis. Without it that build's uploads fail
 ("Exercise history isn't set up on the server yet") and the sessions stay "Saved on phone"; nothing is lost, and
 they upload on the next sync once the file is applied. Sessions uploaded by an older build have no analysis.
+
+**Raw recordings.** Then run
+[migrations/20261130000000_session_recordings.sql](./migrations/20261130000000_session_recordings.sql) (safe to
+re-run, no row is changed). The phone records one raw sensor file per START (the reference curl and every set) and
+uploads them to Storage in the background. Storage alone does not say which session a file belongs to, so the
+session now carries the ids of its files:
+
+- `session_recordings`: one row per file, keyed `(session_id, recording_id)`, with `set_type` / `set_index` like the
+  reps and the capture's `started_at`. The file is `recordings/<patient_id>/<recording_id>.getms`. Same read-only RLS
+  as the other exercise tables. A row does not promise that the file is in Storage yet.
+- `save_exercise_session(p_session, p_reps, p_analysis, p_recordings)`: the fourth argument is optional, so an older
+  app build keeps working. The three-argument function is dropped, because the API could not choose between the two.
+- `get_exercise_sessions` returns `raw_recordings` (`recording_id`, `set_type`, `set_index`, `started_at`) with every
+  session.
+
+The clinician's session page downloads these files on request ("Load raw EMG") and draws the signal over time with
+the rep spans. Nothing is stored on the clinician's phone.
+
+Apply it **before** installing an app build with the raw EMG viewer. Without it that build's uploads fail
+("Exercise history isn't set up on the server yet") and the sessions stay "Saved on phone"; nothing is lost, and
+they upload on the next sync once the file is applied. Sessions uploaded earlier have no linked files: a session is
+saved once and never updated, so their raw files stay in Storage without a link.
 
 **Checking the rules** (SQL editor, replace the UUIDs). Each `set` simulates a signed-in user:
 

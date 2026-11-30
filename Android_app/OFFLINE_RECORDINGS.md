@@ -37,8 +37,9 @@ with a persisted error. Corrupt files are retained for diagnosis. Recording crea
 wait for one startup recovery pass, so recovery never touches an active writer/upload.
 
 Files survive app restarts, reboots and network loss. Uninstall/clear-storage removes them, together
-with the History list of recordings: that list is the phone's Room table, and there is no server table
-to rebuild it from. Recordings uploaded before the uninstall stay in Storage under
+with the History list of recordings: that list is the phone's Room table, and the server keeps no list
+of every recording to rebuild it from (only which files belong to an exercise session, see below).
+Recordings uploaded before the uninstall stay in Storage under
 `recordings/<user_id>/`, but the app does not list them again; History says so under the list.
 Exercise sessions are different: they are restored from the server (see `supabase/README.md`, section 7).
 Recordings and their database are excluded together from cloud backup/device transfer to keep
@@ -63,7 +64,31 @@ upsert prevent duplicate objects after a lost response. On existing projects, ap
 [the recording upload migration](../supabase/migrations/20261118000001_recording_upload_upserts.sql)
 before deployment; rerunning the baseline setup would replace the clinician signup trigger function.
 The archive contains the remote recording's
-metadata; no separate server recordings table is introduced.
+metadata; uploading a file needs no server table.
+
+## Session files and the clinician's raw EMG viewer
+
+When an exercise session is uploaded, the ids of its raw files go with it
+([SessionRecordings](app/src/main/java/com/example/app/data/SessionRecordings.kt)): the session's
+`recordings` rows, matched to their set by the `exercise` label, with only the latest capture of
+each set (the reference curl that was saved, not earlier attempts) and without corrupted files. The
+server stores them in `session_recordings`
+([migration](../supabase/migrations/20261130000000_session_recordings.sql)); the phone needs no
+extra table. A session is uploaded once, usually before its files, so a link does not mean the file
+is in Storage yet.
+
+A clinician opens "Load raw EMG" on a session:
+[RawEmgLoader](app/src/main/java/com/example/app/data/RawEmgLoader.kt) downloads each linked file
+with the clinician's own token, so Storage checks the assignment on every download, reads it with
+the same frame reader as the phone that wrote it
+([RecordingFrames](app/src/main/java/com/example/app/data/local/RecordingFrames.kt)) and deletes it
+again. The file only passes through `cacheDir/raw_emg`; the samples are held in memory while the
+session is on screen. A file that is missing or damaged is named under the chart and the others are
+still shown. The chart puts the files one after the other on one time axis (each file's sensor clock
+restarts at its START), as % MVC with that arm's calibration, or in mV when the session has none.
+
+CSV exports are written to `cacheDir/exports` and shared through a FileProvider that exposes only
+that folder; exports older than an hour are removed at the next export.
 
 A successful server response is committed as `UPLOADED` before deletion. A crash before deletion
 leaves an uploaded local copy that the next startup cleans up.

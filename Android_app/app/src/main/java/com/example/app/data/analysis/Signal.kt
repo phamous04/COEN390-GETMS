@@ -66,6 +66,19 @@ object Curves {
         return EnsembleCurve(mean, sd, n)
     }
 
+    /**
+     * One mean curve over the repetitions of several ensembles (the sets of a session): their
+     * means weighted by [EnsembleCurve.count]. Null when there is none.
+     */
+    fun pooledMean(curves: List<EnsembleCurve>): List<Double>? {
+        val used = curves.filter { it.mean.isNotEmpty() }
+        if (used.isEmpty()) return null
+        val points = used.minOf { it.mean.size }
+        // A stored curve always comes from at least one rep, also when its count was not kept.
+        val weights = used.map { it.count.coerceAtLeast(1) }
+        return List(points) { k -> used.indices.sumOf { used[it].mean[k] * weights[it] } / weights.sum() }
+    }
+
     /** Top of a chart axis: the next round value (1, 1.5, 2, 2.5, 3, 4, 5, 7.5 × 10ⁿ) at or above [max]. */
     fun axisMax(max: Double): Double {
         if (!(max > 0.0)) return 1.0

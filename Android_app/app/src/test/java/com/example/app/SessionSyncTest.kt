@@ -3,6 +3,7 @@ package com.example.app
 import com.example.app.data.ExerciseSessionRepository
 import com.example.app.data.RestoreState
 import com.example.app.data.SESSIONS_NOT_ON_SERVER
+import com.example.app.data.SessionRecording
 import com.example.app.data.SessionSyncCoordinator
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionDao
@@ -143,6 +144,24 @@ class SessionSyncTest {
         assertNull(repository.syncStatus.value.lastError)
     }
 
+    /** The clinician finds a session's raw sensor files through the ids uploaded with it. */
+    @Test
+    fun sessionIsUploadedWithItsRawRecordings() = runBlocking {
+        val files = listOf(SessionRecording("recording-1", SetType.EXERCISE, 1, 1_000))
+        val linking = ExerciseSessionRepository(
+            dao, server, configured = { true }, currentUserId = { users.value?.id },
+            recordingsOf = { sessionId, patientId -> if (sessionId == "s1" && patientId == PATIENT) files else emptyList() },
+        )
+        dao.upsertSession(session("s1"))
+        dao.upsertSession(session("s2"))
+
+        assertEquals(0, linking.syncPending(PATIENT))
+
+        assertEquals(files, server.recordings["s1"])
+        assertEquals(emptyList<SessionRecording>(), server.recordings["s2"])
+        assertTrue(dao.stored("s1")!!.session.synced)
+    }
+
     @Test
     fun failedRestoreIsReportedAndRepeatedOnRefresh() = runBlocking {
         val coordinator = coordinator(this)
@@ -270,12 +289,16 @@ class SessionSyncTest {
 
     private class MemoryServer : ExerciseSessionRemote {
         val sessions = linkedMapOf<String, SessionWithReps>()
+        val recordings = linkedMapOf<String, List<SessionRecording>>()
         var failure: Exception? = null
 
-        override suspend fun save(session: SessionWithReps) {
+        override suspend fun save(session: SessionWithReps, recordings: List<SessionRecording>) {
             failure?.let { throw it }
             // save_exercise_session(): an id the server already has is ignored.
-            if (session.session.id !in sessions) sessions[session.session.id] = session
+            if (session.session.id !in sessions) {
+                sessions[session.session.id] = session
+                this.recordings[session.session.id] = recordings
+            }
         }
 
         override suspend fun sessions(patientId: String): RemoteSessions {

@@ -1,5 +1,6 @@
 package com.example.app.data
 
+import com.example.app.ble.DeviceErrorFlags
 import com.example.app.ble.RepFlags
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.SessionWithReps
@@ -102,6 +103,14 @@ object SessionMetrics {
         if (flags and RepFlags.NOT_CLEAN_TWIST != 0) add("Forearm twisted")
         if (flags and RepFlags.NOT_CLEAN_SWING != 0) add("Upper arm swung")
         if (flags and RepFlags.NOT_CLEAN_PLANE != 0) add("Moved out of the curl plane")
+    }
+
+    /** Plain-language notes for the GETMS_ERR_* flags the wearable reported during a session. */
+    fun deviceFlagNotes(flags: Int): List<String> = buildList {
+        if (flags and DeviceErrorFlags.ADC_UNCALIBRATED != 0) add("ADC calibration missing (mV values are approximate)")
+        if (flags and DeviceErrorFlags.MTU_TOO_SMALL != 0) add("Bluetooth MTU too small")
+        if (flags and DeviceErrorFlags.IMU1_MISSING != 0) add("Upper-arm motion sensor missing")
+        if (flags and DeviceErrorFlags.IMU2_MISSING != 0) add("Forearm motion sensor missing")
     }
 
     fun format(value: Double?, unit: MetricUnit): String {

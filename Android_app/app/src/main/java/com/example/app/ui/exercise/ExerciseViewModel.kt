@@ -14,6 +14,7 @@ import com.example.app.ble.GattConstants
 import com.example.app.ble.RepEvent
 import com.example.app.ble.RepFlags
 import com.example.app.data.ExerciseSessionRepository
+import com.example.app.data.RecordingLabels
 import com.example.app.data.analysis.AnalysisJson
 import com.example.app.data.analysis.ArmCalibration
 import com.example.app.data.analysis.SampleBuffer
@@ -22,6 +23,7 @@ import com.example.app.data.analysis.SetAnalyzer
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionEntity
 import com.example.app.data.local.ExerciseSetAnalysisEntity
+import com.example.app.data.local.InterruptionReason
 import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SetType
 import com.example.app.data.local.toMeasure
@@ -487,7 +489,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
 
     /** While disconnected: save what was recorded so far as an interrupted session. */
     fun endInterruptedSession() {
-        interrupt("The wearable disconnected during recording.")
+        interrupt(InterruptionReason.DISCONNECTED)
     }
 
     /**
@@ -545,7 +547,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 } else if (s.step == FlowStep.REFERENCE_RECORD) {
                     // The clinician gets the reference curl's raw EMG as well, in its own file.
                     referenceCapture = true
-                    startRawCapture("Bicep Curl · Reference", s.referenceArm)
+                    startRawCapture(RecordingLabels.REFERENCE, s.referenceArm)
                 }
             }
             is Pending.Stop -> if (status.deviceState == DeviceState.STOPPED) {
@@ -675,7 +677,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         // Also keep the raw EMG stream of this set in a durable local file, linked to the session id
         // and uploaded to Storage in the background: one file per set, named after it, because the
         // EMG seq and t0_us restart with the set.
-        startRawCapture("Bicep Curl · Set $set", _state.value.exercisingArm)
+        startRawCapture(RecordingLabels.set(set), _state.value.exercisingArm)
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
             while (isActive && _state.value.step == FlowStep.RECORDING) {

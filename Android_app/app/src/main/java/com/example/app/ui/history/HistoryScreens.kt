@@ -17,9 +17,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.example.app.data.local.SessionWithReps
 import com.example.app.ui.components.ReBandIcons
@@ -29,8 +26,6 @@ import com.example.app.ui.pairing.MessageBanner
 import com.example.app.ui.pairing.OutlineAction
 import com.example.app.ui.pairing.PairingPage
 import com.example.app.ui.theme.Teal
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 
 /** Reverse-chronological session list. Shared by the patient History tab and the clinician view. */
 @Composable
@@ -137,19 +132,23 @@ fun SensorRecordingCard(recording: RecordingEntity) {
     }
 }
 
-/** One saved session; read-only. Used by the patient (Room) and the clinician (server). */
+/**
+ * One session in full, read-only: what the clinician sees (the patient has [PatientSessionReviewScreen]).
+ * [footer] is added under the details of a session that was found.
+ */
 @Composable
-fun SessionDetailScreen(session: Flow<SessionWithReps?>, onBack: () -> Unit) {
-    val flow = remember(session) { session.map { it to true } }
-    val result by flow.collectAsState(initial = Pair<SessionWithReps?, Boolean>(null, false))
-    SessionDetailPage(result.first, loaded = result.second, onBack = onBack)
-}
-
-@Composable
-fun SessionDetailPage(data: SessionWithReps?, loaded: Boolean, onBack: () -> Unit) {
+fun SessionDetailPage(
+    data: SessionWithReps?,
+    loaded: Boolean,
+    onBack: () -> Unit,
+    footer: @Composable (SessionWithReps) -> Unit = {},
+) {
     PairingPage("Session details", onBack = onBack) {
         when {
-            data != null -> SessionDetailContent(data)
+            data != null -> {
+                SessionDetailContent(data)
+                footer(data)
+            }
             !loaded -> LoadingBlock("Loading session…")
             else -> EmptyState(ReBandIcons.History, "Session not found", "This session is not available.") {
                 OutlineAction("Back", Teal, onBack, Modifier.fillMaxWidth())
