@@ -6,9 +6,14 @@ owns capture in an application coroutine scope. The chart's lossy SharedFlows ar
 persistence. Choose an exercise and arm, start, then save. History shows the current account's
 recording/upload status, persisted errors and attempt counts.
 
-The Bicep Curl flow records one file per set, because the wearable restarts the EMG `seq` and
-`t0_us` at every START. The files of a session share its session ID, and the set is in the
-exercise label (`Bicep Curl · Set 1`, `Bicep Curl · Set 2`); the archive format is unchanged.
+The Bicep Curl flow records one file per START, because the wearable restarts the EMG `seq` and
+`t0_us` at every START: the healthy arm's reference curl (`Bicep Curl · Reference`, with the healthy
+arm as its arm) and each exercising-arm set (`Bicep Curl · Set 1`, `Bicep Curl · Set 2`). The files
+of a session share its session ID; the archive format is unchanged. A reference curl that is
+recorded again leaves one file per attempt, and the last one is the curl saved with the session. An
+attempt in which no curl was counted is stored as interrupted, with that reason. The reference file
+is kept and uploaded even when the flow is left before the exercising arm is recorded, in which
+case no session is saved for its session ID.
 
 ## Durability and recovery
 

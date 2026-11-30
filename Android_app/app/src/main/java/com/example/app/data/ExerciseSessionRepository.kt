@@ -6,6 +6,7 @@ import com.example.app.data.local.AppDatabase
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionDao
 import com.example.app.data.local.ExerciseSessionEntity
+import com.example.app.data.local.ExerciseSetAnalysisEntity
 import com.example.app.data.local.SessionWithReps
 import com.example.app.data.remote.ExerciseRemoteRepository
 import com.example.app.data.remote.ExerciseSessionRemote
@@ -72,8 +73,14 @@ class ExerciseSessionRepository(
         if (reps.isNotEmpty()) dao.insertReps(reps)
     }
 
-    /** Removes every stored rep of one set type (used when the reference curl is re-recorded). */
-    suspend fun clearSet(sessionId: String, setType: String) = dao.deleteSet(sessionId, setType)
+    /** Stores the analysis of one set, replacing an earlier one of the same set. */
+    suspend fun saveAnalysis(analysis: ExerciseSetAnalysisEntity) = dao.upsertAnalysis(analysis)
+
+    /** Removes every stored rep and analysis of one set type (used when the reference curl is re-recorded). */
+    suspend fun clearSet(sessionId: String, setType: String) {
+        dao.deleteSet(sessionId, setType)
+        dao.deleteAnalyses(sessionId, setType)
+    }
 
     /** Closes flows that an earlier app run left open, keeping any recorded data. */
     suspend fun closeStale(patientId: String, currentSessionId: String) {
@@ -136,8 +143,8 @@ class ExerciseSessionRepository(
 
     /**
      * Copies the patient's server sessions into Room (after a sign-in, a reinstall, or an earlier
-     * attempt that failed). Never replaces a local row; reps the phone is missing are added even
-     * when the session row is already here. The outcome is kept in [restoreState].
+     * attempt that failed). Never replaces a local row; reps and set analyses the phone is missing
+     * are added even when the session row is already here. The outcome is kept in [restoreState].
      */
     suspend fun restoreFromServer(patientId: String): Boolean {
         if (!configured()) {
@@ -173,6 +180,7 @@ class ExerciseSessionRepository(
         for (s in sessions) {
             dao.insertSessionIfAbsent(s.session)
             if (s.reps.isNotEmpty()) dao.insertReps(s.reps)
+            if (s.analyses.isNotEmpty()) dao.insertAnalysesIfAbsent(s.analyses)
         }
         true
     }

@@ -7,6 +7,7 @@ import com.example.app.data.SessionSyncCoordinator
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionDao
 import com.example.app.data.local.ExerciseSessionEntity
+import com.example.app.data.local.ExerciseSetAnalysisEntity
 import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SessionWithReps
 import com.example.app.data.local.SetType
@@ -75,6 +76,8 @@ class SessionSyncTest {
         users.value = null
         dao.upsertSession(session("s1"))
         dao.insertReps(listOf(rep("s1", 1), rep("s1", 2)))
+        val analysis = ExerciseSetAnalysisEntity("s1", SetType.EXERCISE, 1, """{"v":1,"rep_count":2}""")
+        dao.upsertAnalysis(analysis)
         val coordinator = coordinator(this)
         val following = launch { coordinator.follow(users) }
         try {
@@ -95,6 +98,8 @@ class SessionSyncTest {
             assertNotNull(restored)
             assertTrue(restored!!.session.synced)
             assertEquals(listOf(1, 2), restored.reps.map { it.repIndex }.sorted())
+            // The set analysis was uploaded with the session and comes back with it.
+            assertEquals(listOf(analysis), restored.analyses)
         } finally {
             following.cancel()
         }
@@ -183,9 +188,16 @@ class SessionSyncTest {
     private class MemoryDao : ExerciseSessionDao {
         val sessions = MutableStateFlow<Map<String, ExerciseSessionEntity>>(emptyMap())
         private val reps = MutableStateFlow<List<ExerciseRepEntity>>(emptyList())
+        private val analyses = MutableStateFlow<List<ExerciseSetAnalysisEntity>>(emptyList())
 
-        private fun withReps(session: ExerciseSessionEntity) =
-            SessionWithReps(session, reps.value.filter { it.sessionId == session.id })
+        private fun withReps(session: ExerciseSessionEntity) = SessionWithReps(
+            session,
+            reps.value.filter { it.sessionId == session.id },
+            analyses.value.filter { it.sessionId == session.id },
+        )
+
+        private fun ExerciseSetAnalysisEntity.sameSetAs(other: ExerciseSetAnalysisEntity) =
+            sessionId == other.sessionId && setType == other.setType && setIndex == other.setIndex
 
         fun stored(id: String): SessionWithReps? = sessions.value[id]?.let(::withReps)
 
@@ -215,6 +227,18 @@ class SessionSyncTest {
             reps.update { all -> all.filterNot { it.sessionId == sessionId && it.setType == setType } }
         }
 
+        override suspend fun upsertAnalysis(analysis: ExerciseSetAnalysisEntity) {
+            analyses.update { stored -> stored.filterNot { it.sameSetAs(analysis) } + analysis }
+        }
+
+        override suspend fun insertAnalysesIfAbsent(analyses: List<ExerciseSetAnalysisEntity>) {
+            this.analyses.update { stored -> stored + analyses.filter { new -> stored.none { it.sameSetAs(new) } } }
+        }
+
+        override suspend fun deleteAnalyses(sessionId: String, setType: String) {
+            analyses.update { all -> all.filterNot { it.sessionId == sessionId && it.setType == setType } }
+        }
+
         override suspend fun insertSessionIfAbsent(session: ExerciseSessionEntity): Long {
             if (session.id in sessions.value) return -1
             sessions.update { it + (session.id to session) }
@@ -240,6 +264,7 @@ class SessionSyncTest {
             val gone = sessions.value.values.filter { it.synced }.map { it.id }.toSet()
             sessions.update { all -> all.filterKeys { it !in gone } }
             reps.update { all -> all.filterNot { it.sessionId in gone } }
+            analyses.update { all -> all.filterNot { it.sessionId in gone } }
         }
     }
 

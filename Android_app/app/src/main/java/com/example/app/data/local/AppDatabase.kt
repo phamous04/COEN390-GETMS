@@ -16,12 +16,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *  v3  both: offline-recording `recordings` + exercise session tables.
  *  v4  exercise sets: `exercise_reps.setIndex` joins the primary key, `exercise_sessions` gets
  *      `setsPlanned` / `setsCompleted` ([MIGRATION_3_4]).
+ *  v5  set analysis: new table `exercise_set_analysis` ([MIGRATION_4_5]).
  * [MIGRATION_2_3] checks which v2 it is looking at, so every installed copy reaches the same v3
  * without losing rows.
  */
 @Database(
-    entities = [RecordingEntity::class, ExerciseSessionEntity::class, ExerciseRepEntity::class],
-    version = 4,
+    entities = [
+        RecordingEntity::class,
+        ExerciseSessionEntity::class,
+        ExerciseRepEntity::class,
+        ExerciseSetAnalysisEntity::class,
+    ],
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -132,7 +138,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        /**
+         * Set analysis (activation curves, stability, velocity) as one JSON row per set. A new
+         * table only: sessions saved before it simply have no analysis.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `exercise_set_analysis` (`sessionId` TEXT NOT NULL, `setType` TEXT NOT NULL, " +
+                        "`setIndex` INTEGER NOT NULL, `json` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`sessionId`, `setType`, `setIndex`), " +
+                        "FOREIGN KEY(`sessionId`) REFERENCES `exercise_sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_exercise_set_analysis_sessionId` ON `exercise_set_analysis` (`sessionId`)",
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
         @Volatile
         private var instance: AppDatabase? = null
