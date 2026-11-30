@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
-import com.example.app.ui.theme.TealDark
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -73,10 +71,10 @@ fun LoginScreen(viewModel: AuthViewModel, onCreateAccount: () -> Unit) {
 
     AuthLayout(
         role = role,
-        title = { if (it == LoginRole.Clinician) "Clinician login" else "Welcome back" },
+        title = { if (it == LoginRole.Clinician) "Clinician login" else "Patient Login" },
         subtitle = {
-            if (it == LoginRole.Clinician) "Log in to follow your patients' rehabilitation progress."
-            else "Log in to continue your recovery exercises."
+            if (it == LoginRole.Clinician) "Log in as a clinician"
+            else "Log in as a patient"
         },
         viewModel = viewModel,
     ) {
@@ -84,12 +82,12 @@ fun LoginScreen(viewModel: AuthViewModel, onCreateAccount: () -> Unit) {
         PasswordField(password, label = "Password", imeAction = ImeAction.Done) { password = it }
         Spacer(Modifier.height(4.dp))
         PrimaryButton(
-            if (role == LoginRole.Clinician) "Log in as clinician" else "Log in",
+            "Log in",
             onClick = { viewModel.signIn(email, password) },
             enabled = viewModel.configured,
             loading = busy,
         )
-        SwitchAuthLink("New to ReBand?", "Create an account") {
+        SwitchAuthLink("No account?", "Create an account") {
             viewModel.clearMessages()
             onCreateAccount()
         }
@@ -117,18 +115,15 @@ fun SignUpScreen(viewModel: AuthViewModel, onBackToLogin: () -> Unit) {
     ) {
         AnimatedVisibility(visible = clinician, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             Banner(
-                "You'll get an invitation code to share with patients. You only see a patient's progress after they enter your code and agree to share it.",
+                "Once your account is created, go to your setting to view your clinician code.",
                 isError = false,
             )
         }
         OutlinedTextField(
             value = fullName,
             onValueChange = { fullName = it },
-            label = { Text("Full name") },
+            label = { Text("Full Name") },
             singleLine = true,
-            supportingText = {
-                Text(if (clinician) "Shown to patients who connect to you." else "Shown to a clinician only if you choose to connect.")
-            },
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
             shape = RoundedCornerShape(14.dp),
             colors = fieldColors(),
@@ -141,12 +136,12 @@ fun SignUpScreen(viewModel: AuthViewModel, onBackToLogin: () -> Unit) {
         PasswordField(confirm, label = "Confirm password", imeAction = ImeAction.Done) { confirm = it }
         Spacer(Modifier.height(4.dp))
         PrimaryButton(
-            if (clinician) "Create clinician account" else "Create account",
+            if (clinician) "Create clinician account" else "Create user account",
             onClick = { viewModel.signUp(email, password, confirm, fullName, clinician) },
             enabled = viewModel.configured,
             loading = busy,
         )
-        SwitchAuthLink("Already have an account?", "Log in") {
+        SwitchAuthLink("Have an account?", "Log in") {
             viewModel.clearMessages()
             onBackToLogin()
         }
@@ -179,7 +174,7 @@ private fun RoleToggle(selected: LoginRole, onSelect: (LoginRole) -> Unit) {
                 .fillMaxHeight()
                 .shadow(6.dp, RoundedCornerShape(16.dp))
                 .clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(Teal, TealDark))),
+                .background(Teal),
         )
         Row(Modifier.fillMaxSize()) {
             options.forEach { option ->
@@ -232,7 +227,10 @@ private fun AuthLayout(
         Crossfade(targetState = role, label = "authHeader") { shown ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(title(shown), style = MaterialTheme.typography.headlineMedium)
-                Text(subtitle(shown), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val sub = subtitle(shown)
+                if (sub.isNotEmpty()) {
+                    Text(sub, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -301,9 +299,9 @@ private fun PasswordField(
 }
 
 @Composable
-private fun SwitchAuthLink(prompt: String, action: String, onClick: () -> Unit) {
+private fun SwitchAuthLink(prompt: String?, action: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Text(prompt, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        prompt?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         TextButton(onClick = onClick) { Text(action, color = Orange, style = MaterialTheme.typography.titleMedium) }
     }
 }

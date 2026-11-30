@@ -62,16 +62,11 @@ fun PatientHistoryScreen(
             history,
             onOpenSession,
             emptyTitle = "No sessions yet",
-            emptyMessage = "Your saved Bicep Curl sessions will appear here.",
+            emptyMessage = "Your finished sessions will appear here.",
             emptyAction = { OutlineAction("Start Exercise", Teal, onStartExercise) },
         )
         if (recordings.isNotEmpty()) {
             Text("Sensor recordings", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                "Raw EMG data saved on this phone, including recordings waiting for upload.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             recordings.forEach { SensorRecordingCard(it) }
         }
     }

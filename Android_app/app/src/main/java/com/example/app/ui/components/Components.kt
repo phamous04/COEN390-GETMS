@@ -117,9 +117,11 @@ fun IconBadge(icon: ImageVector, size: Dp = 48.dp) {
 fun WearableStatusCard(
     state: WearableUiState,
     modifier: Modifier = Modifier,
+    // simple = true (Home screen): "Status: …" title, "Ready" when connected, no "Connect your…" hint.
+    simple: Boolean = false,
     actions: @Composable () -> Unit = {},
 ) {
-    val (title, subtitle) = when (state.status) {
+    val (fullTitle, fullSubtitle) = when (state.status) {
         WearableStatus.BluetoothOff -> "Bluetooth Off" to "Turn on Bluetooth to connect your wearable."
         WearableStatus.NotConnected -> "Not Connected" to "Connect your ReBand wearable to start exercising."
         WearableStatus.Scanning -> "Searching…" to "Looking for nearby ReBand wearables."
@@ -128,6 +130,12 @@ fun WearableStatusCard(
         WearableStatus.Failed -> "Connection Failed" to (state.error ?: "Please try again.")
         WearableStatus.Lost -> "Disconnected Unexpectedly" to (state.error ?: "Please reconnect.")
     }
+    val title = when {
+        !simple -> "Wearable: $fullTitle"
+        state.status == WearableStatus.Connected -> "Status: Ready"
+        else -> "Status: $fullTitle"
+    }
+    val subtitle = if (simple && state.status == WearableStatus.NotConnected) null else fullSubtitle
     val accent = when (state.status) {
         WearableStatus.Connected -> Teal
         WearableStatus.Connecting, WearableStatus.Scanning -> Orange
@@ -146,8 +154,10 @@ fun WearableStatusCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(ReBandIcons.Bluetooth)
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                    Text("Wearable: $title", style = MaterialTheme.typography.titleMedium, color = titleColor)
-                    Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = titleColor)
+                    subtitle?.let {
+                        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 if (state.status == WearableStatus.Connecting || state.status == WearableStatus.Scanning) {
                     CircularProgressIndicator(Modifier.size(18.dp), color = Orange, strokeWidth = 2.dp)

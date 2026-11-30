@@ -28,6 +28,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.app.ble.BleDevice
 import com.example.app.ui.components.PrimaryButton
+import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.components.ScreenTitle
 import com.example.app.ui.components.WearableStatusCard
 import com.example.app.ui.theme.Orange
@@ -117,17 +120,20 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) {
-                Text("‹ Back", color = Teal, style = MaterialTheme.typography.titleMedium)
+            // Same back arrow + title row as every other page (PairingPage).
+            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    Icon(ReBandIcons.Back, contentDescription = "Back", tint = Teal)
+                }
+                ScreenTitle("Connect Wearable")
             }
-            ScreenTitle("Connect Wearable")
             Text(
-                "Turn on your ReBand wearable and keep it close to your phone.",
+                "Turn on your ReBand and keep it near your phone.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        item { WearableStatusCard(state) }
+        item { WearableStatusCard(state, simple = true) }
 
         if (!viewModel.isBluetoothSupported) {
             item { Notice("This phone does not support Bluetooth Low Energy.") }
@@ -218,28 +224,14 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
 private fun DeviceRow(device: BleDevice, connecting: Boolean, onConnect: () -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (device.isGetms) TealLight else MaterialTheme.colorScheme.surface,
-        ),
-        border = if (device.isGetms) BorderStroke(1.5.dp, Teal) else null,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(device.name, style = MaterialTheme.typography.titleMedium)
-                    if (device.isGetms) {
-                        Text(
-                            "ReBand",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Teal)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
+                Text(device.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Signal: ${device.rssi} dBm (${signalLabel(device.rssi)}) · ${device.address}",
+                    "Signal: ${signalLabel(device.rssi)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

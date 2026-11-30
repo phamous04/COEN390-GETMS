@@ -44,7 +44,7 @@ fun ExercisesScreen(canStart: Boolean, onStartBicepCurl: () -> Unit, onConnectWe
                     Column(Modifier.padding(start = 14.dp)) {
                         Text("Bicep Curl", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Healthy-arm reference, calibration, then your exercise set. Reps are counted by the wearable.",
+                            "Reference curl, calibration, then your set.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -52,7 +52,6 @@ fun ExercisesScreen(canStart: Boolean, onStartBicepCurl: () -> Unit, onConnectWe
                 }
                 PrimaryButton("Start Bicep Curl", onClick = onStartBicepCurl, enabled = canStart)
                 if (!canStart) {
-                    Text("Connect your ReBand wearable first.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlineAction("Connect Wearable", Teal, onConnectWearable, Modifier.fillMaxWidth())
                 }
             }

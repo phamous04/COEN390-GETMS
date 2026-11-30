@@ -296,7 +296,7 @@ private fun MainNavHost(email: String?, authViewModel: AuthViewModel, account: A
         NavHost(navController = nav, startDestination = Routes.HOME, modifier = Modifier.padding(padding)) {
             composable(Routes.HOME) {
                 HomeScreen(
-                    email,
+                    fullName = account?.fullName,
                     wearable = wearable,
                     weekly = weekly,
                     onConnectWearable = { nav.navigate(Routes.DEVICES) },

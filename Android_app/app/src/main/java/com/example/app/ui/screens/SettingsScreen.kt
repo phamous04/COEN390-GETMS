@@ -2,6 +2,7 @@ package com.example.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,13 +33,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.example.app.ui.components.IconBadge
 import com.example.app.ui.components.ReBandCard
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.components.ScreenTitle
 import com.example.app.ui.components.WearableStatusCard
 import com.example.app.ui.pairing.NavCard
-import com.example.app.ui.theme.Orange
 import com.example.app.ui.theme.Teal
 
 @Composable
@@ -63,34 +63,34 @@ fun SettingsScreen(
     ) {
         ScreenTitle("Settings")
 
-        ReBandCard {
+        // One account card: name (tap to edit) and the email you signed in with.
+        ReBandCard(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onEditName)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(52.dp).clip(CircleShape).background(Teal), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Teal), contentAlignment = Alignment.Center) {
                     Text(
-                        email?.firstOrNull()?.uppercase() ?: "?",
+                        (fullName ?: email)?.firstOrNull()?.uppercase() ?: "?",
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White,
                     )
                 }
-                Column(Modifier.padding(start = 14.dp)) {
-                    Text("Signed in as", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(email ?: "Unknown account", style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                    Text(fullName ?: "Add your name", style = MaterialTheme.typography.titleMedium)
+                    email?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
+                Icon(ReBandIcons.ChevronRight, contentDescription = "Edit name", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
-        NavCard(ReBandIcons.Person, "Your name", fullName ?: "Add your name", onEditName)
-
-        Text("Care team", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Clinician", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         NavCard(
             ReBandIcons.Clinician,
             "My clinician",
-            "Share your progress with your clinician, or manage access",
+            "Share your progress or manage access",
             onOpenMyClinician,
         )
 
-        Text("Bluetooth", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        WearableStatusCard(wearable) {
+        Text("Wearable", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        WearableStatusCard(wearable, simple = true) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (wearable.status) {
                     WearableStatus.Connected -> {
@@ -100,21 +100,6 @@ fun SettingsScreen(
                     WearableStatus.Connecting -> SmallActionButton("Cancel", MaterialTheme.colorScheme.error, Modifier.weight(1f), onDisconnectWearable)
                     else -> SmallActionButton("Connect Wearable", Teal, Modifier.weight(1f), onConnectWearable)
                 }
-            }
-        }
-
-        ReBandCard {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(ReBandIcons.Settings)
-                Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                    Text("Device settings", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Calibration and wearable options",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text("Coming soon", style = MaterialTheme.typography.labelMedium, color = Orange)
             }
         }
 

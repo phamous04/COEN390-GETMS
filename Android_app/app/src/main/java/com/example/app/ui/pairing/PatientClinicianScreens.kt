@@ -96,8 +96,7 @@ fun MyClinicianScreen(viewModel: PatientClinicianViewModel, onBack: () -> Unit, 
                             subtitle = c.clinicianEmailHint,
                             pill = "Pending clinician approval",
                             pillColor = Orange,
-                            body = "You asked on ${formatDate(c.consentedAt)} to share your progress with ${c.clinicianName}. " +
-                                "Nothing is shared until they approve.",
+                            body = "Nothing is shared until ${c.clinicianName} approves your request.",
                         )
                         OutlineAction("Cancel request", MaterialTheme.colorScheme.error, { removing = c }, Modifier.fillMaxWidth(), loading = state.removing)
                     }
@@ -118,11 +117,6 @@ fun MyClinicianScreen(viewModel: PatientClinicianViewModel, onBack: () -> Unit, 
                         )
                         if (showDetails) ConnectionDetails(c)
                         OutlineAction("Remove clinician", MaterialTheme.colorScheme.error, { removing = c }, Modifier.fillMaxWidth(), loading = state.removing)
-                        Text(
-                            "To switch to a different clinician, enter their code. You'll be asked to confirm the change.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                         OutlineAction("Link a different clinician", Teal, onLinkClinician, Modifier.fillMaxWidth())
                     }
                 }
@@ -157,7 +151,7 @@ private fun NotConnected(onLinkClinician: () -> Unit) {
     EmptyState(
         ReBandIcons.Clinician,
         "No clinician connected",
-        "You are not currently connected to a clinician. Enter your clinician's code to share your rehabilitation progress.",
+        "Enter your clinician's code to share your progress.",
     )
     PrimaryButton("Link a clinician", onClick = onLinkClinician)
 }
@@ -223,7 +217,7 @@ fun EnterClinicianCodeScreen(viewModel: PatientClinicianViewModel, onBack: () ->
 
     PairingPage("Enter clinician code", onBack = onBack) {
         Text(
-            "Enter the 8-character code your clinician gave you. You'll see who it belongs to before anything is shared.",
+            "Enter the code your clinician gave you. You'll see who it belongs to before anything is shared.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -234,7 +228,7 @@ fun EnterClinicianCodeScreen(viewModel: PatientClinicianViewModel, onBack: () ->
             placeholder = { Text("ABCD-EF23") },
             singleLine = true,
             isError = state.codeError != null,
-            supportingText = { Text(state.codeError ?: "Letters and numbers; the dash is optional.") },
+            supportingText = { Text(state.codeError ?: "The dash is optional.") },
             textStyle = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Monospace),
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Characters,
@@ -284,7 +278,6 @@ fun ConfirmClinicianScreen(viewModel: PatientClinicianViewModel, onCancel: () ->
             }
             return@PairingPage
         }
-        StatusPill("Waiting for your confirmation", Orange)
         ReBandCard {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(ReBandIcons.Clinician)
@@ -296,7 +289,7 @@ fun ConfirmClinicianScreen(viewModel: PatientClinicianViewModel, onCancel: () ->
             }
         }
         Text(
-            "Make sure this is your clinician. If you don't recognise them, cancel.",
+            "Only continue if you recognise this clinician.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
