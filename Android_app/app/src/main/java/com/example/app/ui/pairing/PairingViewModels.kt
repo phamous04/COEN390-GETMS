@@ -99,12 +99,18 @@ data class ClinicianUiState(
     /** Patient or request ids with an action in flight. */
     val busyIds: Set<String> = emptySet(),
     val message: String? = null,
+    /** Why the last approve, reject or remove failed. Kept apart from [error], which every refresh clears. */
+    val actionError: String? = null,
     val overview: OverviewState = OverviewState.Loading,
 )
 
 /** Screens call [refresh] when they open, so lists are re-read from the server on every visit. */
-class ClinicianViewModel(private val repo: PairingRepository = SupabasePairingRepository()) : ViewModel() {
-    private val _state = MutableStateFlow(ClinicianUiState())
+class ClinicianViewModel(
+    private val repo: PairingRepository = SupabasePairingRepository(),
+    /** Only previews pass something else. */
+    initialState: ClinicianUiState = ClinicianUiState(),
+) : ViewModel() {
+    private val _state = MutableStateFlow(initialState)
     val state: StateFlow<ClinicianUiState> = _state
 
     fun refresh() {
@@ -172,13 +178,13 @@ class ClinicianViewModel(private val repo: PairingRepository = SupabasePairingRe
 
     private fun action(id: String, block: suspend () -> String) {
         if (id in _state.value.busyIds) return
-        _state.update { it.copy(busyIds = it.busyIds + id, error = null) }
+        _state.update { it.copy(busyIds = it.busyIds + id, message = null, actionError = null) }
         viewModelScope.launch {
             try {
                 val message = block()
                 _state.update { it.copy(message = message) }
             } catch (e: Exception) {
-                _state.update { it.copy(error = e.pairingMessage) }
+                _state.update { it.copy(actionError = e.pairingMessage) }
             } finally {
                 _state.update { it.copy(busyIds = it.busyIds - id) }
                 refresh()
@@ -199,7 +205,7 @@ class ClinicianViewModel(private val repo: PairingRepository = SupabasePairingRe
         }
     }
 
-    fun clearMessage() = _state.update { it.copy(message = null) }
+    fun clearMessage() = _state.update { it.copy(message = null, actionError = null) }
 }
 
 /** Shown on "My Clinician" after the consent flow finishes. */
@@ -231,8 +237,12 @@ data class PatientClinicianUiState(
 )
 
 /** Shared by the My Clinician, Enter Code and Confirm routes; refreshed when My Clinician opens. */
-class PatientClinicianViewModel(private val repo: PairingRepository = SupabasePairingRepository()) : ViewModel() {
-    private val _state = MutableStateFlow(PatientClinicianUiState())
+class PatientClinicianViewModel(
+    private val repo: PairingRepository = SupabasePairingRepository(),
+    /** Only previews pass something else. */
+    initialState: PatientClinicianUiState = PatientClinicianUiState(),
+) : ViewModel() {
+    private val _state = MutableStateFlow(initialState)
     val state: StateFlow<PatientClinicianUiState> = _state
 
     fun refresh() {

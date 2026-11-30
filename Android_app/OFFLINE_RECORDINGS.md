@@ -6,6 +6,15 @@ owns capture in an application coroutine scope. The chart's lossy SharedFlows ar
 persistence. Choose an exercise and arm, start, then save. History shows the current account's
 recording/upload status, persisted errors and attempt counts.
 
+The Bicep Curl flow records one file per START, because the wearable restarts the EMG `seq` and
+`t0_us` at every START: the healthy arm's reference curl (`Bicep Curl · Reference`, with the healthy
+arm as its arm) and each exercising-arm set (`Bicep Curl · Set 1`, `Bicep Curl · Set 2`). The files
+of a session share its session ID; the archive format is unchanged. A reference curl that is
+recorded again leaves one file per attempt, and the last one is the curl saved with the session. An
+attempt in which no curl was counted is stored as interrupted, with that reason. The reference file
+is kept and uploaded even when the flow is left before the exercising arm is recorded, in which
+case no session is saved for its session ID.
+
 ## Durability and recovery
 
 The UUID and owner are inserted into Room before collection. The private
@@ -27,7 +36,12 @@ A bad checksum, mismatched identity, missing file or invalid format becomes `COR
 with a persisted error. Corrupt files are retained for diagnosis. Recording creation and workers
 wait for one startup recovery pass, so recovery never touches an active writer/upload.
 
-Files survive app restarts, reboots and network loss. Uninstall/clear-storage removes them.
+Files survive app restarts, reboots and network loss. Uninstall/clear-storage removes them, together
+with the History list of recordings: that list is the phone's Room table, and the server keeps no list
+of every recording to rebuild it from (only which files belong to an exercise session, see below).
+Recordings uploaded before the uninstall stay in Storage under
+`recordings/<user_id>/`, but the app does not list them again; History says so under the list.
+Exercise sessions are different: they are restored from the server (see `supabase/README.md`, section 7).
 Recordings and their database are excluded together from cloud backup/device transfer to keep
 sensor data local and prevent inconsistent metadata/file restores. Sign-out retains pending data;
 account changes never reassign/upload another user's recordings. The v1→v2 migration preserves
@@ -50,7 +64,31 @@ upsert prevent duplicate objects after a lost response. On existing projects, ap
 [the recording upload migration](../supabase/migrations/20261118000001_recording_upload_upserts.sql)
 before deployment; rerunning the baseline setup would replace the clinician signup trigger function.
 The archive contains the remote recording's
-metadata; no separate server recordings table is introduced.
+metadata; uploading a file needs no server table.
+
+## Session files and the clinician's raw EMG viewer
+
+When an exercise session is uploaded, the ids of its raw files go with it
+([SessionRecordings](app/src/main/java/com/example/app/data/SessionRecordings.kt)): the session's
+`recordings` rows, matched to their set by the `exercise` label, with only the latest capture of
+each set (the reference curl that was saved, not earlier attempts) and without corrupted files. The
+server stores them in `session_recordings`
+([migration](../supabase/migrations/20261130000000_session_recordings.sql)); the phone needs no
+extra table. A session is uploaded once, usually before its files, so a link does not mean the file
+is in Storage yet.
+
+A clinician opens "Load raw EMG" on a session:
+[RawEmgLoader](app/src/main/java/com/example/app/data/RawEmgLoader.kt) downloads each linked file
+with the clinician's own token, so Storage checks the assignment on every download, reads it with
+the same frame reader as the phone that wrote it
+([RecordingFrames](app/src/main/java/com/example/app/data/local/RecordingFrames.kt)) and deletes it
+again. The file only passes through `cacheDir/raw_emg`; the samples are held in memory while the
+session is on screen. A file that is missing or damaged is named under the chart and the others are
+still shown. The chart puts the files one after the other on one time axis (each file's sensor clock
+restarts at its START), as % MVC with that arm's calibration, or in mV when the session has none.
+
+CSV exports are written to `cacheDir/exports` and shared through a FileProvider that exposes only
+that folder; exports older than an hour are removed at the next export.
 
 A successful server response is committed as `UPLOADED` before deletion. A crash before deletion
 leaves an uploaded local copy that the next startup cleans up.

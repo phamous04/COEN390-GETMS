@@ -35,6 +35,37 @@ Verify:
 - Authentication > Users > **Add user** creates a test user and a matching `profiles` row appears.
 - Clinician accounts: see section 6.
 
+### Apply every migration, in order
+
+After `setup.sql`, run **every** file in [migrations/](./migrations) in the SQL Editor, in file-name order (the
+timestamp prefix is the order). Every file is safe to re-run:
+
+1. [20261116000000_clinician_patient_pairing.sql](./migrations/20261116000000_clinician_patient_pairing.sql) (section 6)
+2. [20261117000000_auto_verify_clinicians.sql](./migrations/20261117000000_auto_verify_clinicians.sql) (section 6)
+3. [20261118000000_exercise_sessions.sql](./migrations/20261118000000_exercise_sessions.sql) (section 7)
+4. [20261118000001_recording_upload_upserts.sql](./migrations/20261118000001_recording_upload_upserts.sql) (section 5)
+5. [20261126000000_exercise_sets.sql](./migrations/20261126000000_exercise_sets.sql) (section 7, "Sets")
+6. [20261129000000_set_analysis.sql](./migrations/20261129000000_set_analysis.sql) (section 7, "Set analysis")
+7. [20261130000000_session_recordings.sql](./migrations/20261130000000_session_recordings.sql) (section 7, "Raw recordings")
+
+The app does not create or check any of this itself, so a skipped file only shows up as a feature failing at run
+time. Without file 3 the app cannot upload or restore exercise sessions: History still shows what is on the phone,
+but **Settings > Sync status** reports "Exercise history isn't set up on the server yet", sessions stay
+"Saved on phone", and nothing comes back after a reinstall or a sign-in on another phone.
+
+Check that the functions the app calls exist (expect four rows):
+
+```sql
+select p.proname
+from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public'
+  and p.proname in ('get_my_account', 'save_exercise_session', 'get_exercise_sessions', 'get_assigned_patients_activity')
+order by 1;
+```
+
+If they exist but the app still reports the server as not set up, the API has not picked up the new functions yet;
+run `notify pgrst, 'reload schema';` and use **Sync now** in the app.
+
 ## 5. Connect the Android app
 
 Dashboard > **Project Settings > API** (or **Connect**): copy the **Project URL** and the **anon / publishable key**.
@@ -48,7 +79,10 @@ SUPABASE_PUBLISHABLE_KEY=<publishable-key>
 
 The Android build reads these values from `local.properties` and uses them for email/password
 authentication. Rebuild the app after changing them. In Profile, users can create an account,
-sign in, and sign out; the client restores saved sessions. If email confirmation is enabled,
+sign in, and sign out; the client restores saved sessions. If a saved session can't be refreshed when
+the app starts (no network), the app stays signed in from the saved account and shows the data stored
+on the phone; server features resume once the refresh succeeds, and logging out needs a connection.
+If email confirmation is enabled,
 confirm the address before signing in. The app does not handle confirmation deep links.
 Recordings are saved offline and uploaded by WorkManager to
 `recordings/<user_id>/<recording_id>.getms`. On existing projects, apply
@@ -56,7 +90,8 @@ Recordings are saved offline and uploaded by WorkManager to
 to install the owner-scoped Storage UPDATE policy required for idempotent retries.
 Use this migration rather than rerunning the baseline setup, which replaces the clinician signup trigger function.
 The archive includes session metadata, sensor packets and a completion footer;
-no separate server recordings table is required by this feature.
+uploading needs no server table. Which file belongs to which set of an exercise session is recorded
+separately, with the session (section 7, "Raw recordings").
 See [offline recording behavior and format](../Android_app/OFFLINE_RECORDINGS.md).
 
 ## 6. Clinician–patient pairing
@@ -90,9 +125,11 @@ update public.profiles set clinician_verified_at = null where email = 'doctor@ex
 
 Set it back to `now()` to turn them on again.
 
-**Signed URLs.** Revoking access blocks new reads immediately, but a signed URL that was already issued stays valid
-until it expires. When recording download is built, create signed URLs only at the moment of viewing, with
-`expiresIn` of 60 seconds or less, and never store them.
+**Reading recordings.** The clinician's raw EMG viewer downloads a file with the clinician's own token
+(`GET /storage/v1/object/authenticated/recordings/<patient_id>/<recording_id>.getms`), so the policy above is checked
+on every download and access ends with the assignment. It creates no signed URL. If signed URLs are ever used
+instead: revoking access blocks new reads immediately, but a signed URL that was already issued stays valid until it
+expires, so create them only at the moment of viewing, with `expiresIn` of 60 seconds or less, and never store them.
 
 ## 7. Exercise sessions (Bicep Curl history)
 
@@ -111,6 +148,67 @@ two pairing migrations. It only adds things and is safe to re-run. It adds:
   (`no_access` otherwise). `get_assigned_patients_activity()`: last completed session per active patient.
 
 Removing a clinician (by either side) ends their access on the next read; the patient's sessions are not changed.
+
+**How the app uses it.** The phone's Room database is what the patient sees; the server copy is what clinicians read
+and what a reinstall or a new sign-in restores from. On every sign-in the app calls `get_exercise_sessions` and adds
+the sessions and reps the phone is missing, then uploads finished sessions with `save_exercise_session`. Uploads that
+fail are retried by a WorkManager job once the phone is online, also when the app is closed. History marks each
+session "Synced" or "Saved on phone"; pulling down on History, or **Settings > Sync now**, repeats both steps and
+shows the last error. Signing out removes only the copies that are already on the server.
+
+**Sets.** Then run [migrations/20261126000000_exercise_sets.sql](./migrations/20261126000000_exercise_sets.sql)
+(safe to re-run, no row is dropped). A session is now 2 sets with a rest in between, and the firmware restarts
+`rep_index` at every START, so:
+
+- `exercise_reps.set_index` (1-based, `1` for existing rows and for the reference curl) joins the primary key:
+  `(session_id, set_type, set_index, rep_index)`.
+- `exercise_sessions.sets_planned` / `sets_completed`. `rep_count` and `clean_rep_count` are totals across sets;
+  existing sessions become one set, completed when the session was.
+- `save_exercise_session` and `get_exercise_sessions` write and return these fields. Reps come back ordered by set,
+  then rep.
+
+Apply it **before** installing an app build that records sets. Without it the previous `save_exercise_session`
+still answers `saved`, but it silently drops every rep of set 2 (same `rep_index` as set 1), and a saved session is
+never updated afterwards.
+
+**Set analysis.** Then run [migrations/20261129000000_set_analysis.sql](./migrations/20261129000000_set_analysis.sql)
+(safe to re-run, no row is changed). After the reference curl and after every set, the app analyses the recording
+and stores the result with the session, because the curves cannot be recomputed later without the raw EMG file:
+
+- `exercise_set_analysis`: one row per analysed set, keyed `(session_id, set_type, set_index)` like the reps
+  (`reference` / 1 is the healthy arm's curl). `analysis` is jsonb: `activation` holds 101-point curves in % MVC over
+  0–100 % of the movement (`mean` and `sd` across the set's reps), `stability` the 0–100 score with the form
+  penalties, CVs and clean-rep ratio it is made of, `velocity` the mean angular velocity and tempo, `reps` the
+  per-rep values, and `v` the format version. Same read-only RLS as the other exercise tables.
+- `save_exercise_session(p_session, p_reps, p_analysis)`: the third argument is optional, so an older app build
+  keeps working. The two-argument function is dropped, because the API could not choose between the two.
+- `get_exercise_sessions` returns `set_analysis` (`set_type`, `set_index`, `analysis`) with every session.
+
+Apply it **before** installing an app build that records the analysis. Without it that build's uploads fail
+("Exercise history isn't set up on the server yet") and the sessions stay "Saved on phone"; nothing is lost, and
+they upload on the next sync once the file is applied. Sessions uploaded by an older build have no analysis.
+
+**Raw recordings.** Then run
+[migrations/20261130000000_session_recordings.sql](./migrations/20261130000000_session_recordings.sql) (safe to
+re-run, no row is changed). The phone records one raw sensor file per START (the reference curl and every set) and
+uploads them to Storage in the background. Storage alone does not say which session a file belongs to, so the
+session now carries the ids of its files:
+
+- `session_recordings`: one row per file, keyed `(session_id, recording_id)`, with `set_type` / `set_index` like the
+  reps and the capture's `started_at`. The file is `recordings/<patient_id>/<recording_id>.getms`. Same read-only RLS
+  as the other exercise tables. A row does not promise that the file is in Storage yet.
+- `save_exercise_session(p_session, p_reps, p_analysis, p_recordings)`: the fourth argument is optional, so an older
+  app build keeps working. The three-argument function is dropped, because the API could not choose between the two.
+- `get_exercise_sessions` returns `raw_recordings` (`recording_id`, `set_type`, `set_index`, `started_at`) with every
+  session.
+
+The clinician's session page downloads these files on request ("Load raw EMG") and draws the signal over time with
+the rep spans. Nothing is stored on the clinician's phone.
+
+Apply it **before** installing an app build with the raw EMG viewer. Without it that build's uploads fail
+("Exercise history isn't set up on the server yet") and the sessions stay "Saved on phone"; nothing is lost, and
+they upload on the next sync once the file is applied. Sessions uploaded earlier have no linked files: a session is
+saved once and never updated, so their raw files stay in Storage without a link.
 
 **Checking the rules** (SQL editor, replace the UUIDs). Each `set` simulates a signed-in user:
 

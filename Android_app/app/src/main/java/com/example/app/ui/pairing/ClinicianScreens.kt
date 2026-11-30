@@ -91,6 +91,7 @@ fun ClinicianDashboardScreen(
         }
 
         state.message?.let { MessageBanner(it, isError = false, onDismiss = viewModel::clearMessage) }
+        state.actionError?.let { MessageBanner(it, isError = true, onDismiss = viewModel::clearMessage) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("Active patients", if (state.loading && state.patients.isEmpty()) "…" else state.patients.size.toString(), Modifier.weight(1f), onOpenPatients)
@@ -179,7 +180,7 @@ private fun Initial(name: String) {
 }
 
 @Composable
-private fun RemovePatientDialog(patient: AssignedPatient, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun RemovePatientDialog(patient: AssignedPatient, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     ConfirmDialog(
         title = "Remove ${patient.name}?",
         text = "You will immediately lose access to ${patient.name}'s rehabilitation progress. Their exercise data stays in their account. " +
@@ -308,6 +309,7 @@ fun ConnectedPatientsScreen(
             OutlineAction("Refresh", Teal, viewModel::refresh, loading = state.loading)
         }
         state.message?.let { MessageBanner(it, isError = false, onDismiss = viewModel::clearMessage) }
+        state.actionError?.let { MessageBanner(it, isError = true, onDismiss = viewModel::clearMessage) }
         when {
             state.loading && state.patients.isEmpty() -> LoadingBlock("Loading patients…")
             state.error != null -> ErrorBlock(state.error!!, viewModel::refresh)
@@ -337,6 +339,7 @@ fun ReconnectionRequestsScreen(viewModel: ClinicianViewModel, onBack: () -> Unit
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         state.message?.let { MessageBanner(it, isError = false, onDismiss = viewModel::clearMessage) }
+        state.actionError?.let { MessageBanner(it, isError = true, onDismiss = viewModel::clearMessage) }
         when {
             state.loading && state.requests.isEmpty() -> LoadingBlock("Loading requests…")
             state.error != null -> ErrorBlock(state.error!!, viewModel::refresh)
@@ -398,10 +401,39 @@ fun PatientProgressScreen(
     var removing by remember { mutableStateOf<AssignedPatient?>(null) }
     LaunchedEffect(patientId) { viewModel.loadOverview(patientId) }
 
+    PatientProgressContent(
+        overview = state.overview,
+        busyIds = state.busyIds,
+        onBack = onBack,
+        onRetry = { viewModel.loadOverview(patientId) },
+        onRemove = { removing = it },
+        history = history,
+    )
+
+    removing?.let { patient ->
+        RemovePatientDialog(patient, onConfirm = {
+            removing = null
+            viewModel.removePatient(patient)
+            onRemoved(patient.patientId)
+            onBack()
+        }, onDismiss = { removing = null })
+    }
+}
+
+/** Draws one patient's page from [overview]; no ViewModel needed (used by previews). */
+@Composable
+internal fun PatientProgressContent(
+    overview: OverviewState,
+    busyIds: Set<String>,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onRemove: (AssignedPatient) -> Unit,
+    history: @Composable () -> Unit,
+) {
     PairingPage("Patient progress", onBack = onBack) {
-        when (val overview = state.overview) {
+        when (overview) {
             OverviewState.Loading -> LoadingBlock("Checking access…")
-            is OverviewState.Failed -> ErrorBlock(overview.message) { viewModel.loadOverview(patientId) }
+            is OverviewState.Failed -> ErrorBlock(overview.message, onRetry)
             OverviewState.NoAccess -> EmptyState(
                 ReBandIcons.People,
                 "No access to this patient",
@@ -424,27 +456,25 @@ fun PatientProgressScreen(
                 OutlineAction(
                     "Remove patient",
                     MaterialTheme.colorScheme.error,
-                    { removing = patient },
+                    { onRemove(patient) },
                     Modifier.fillMaxWidth(),
-                    loading = patient.patientId in state.busyIds,
+                    loading = patient.patientId in busyIds,
                 )
             }
         }
-    }
-
-    removing?.let { patient ->
-        RemovePatientDialog(patient, onConfirm = {
-            removing = null
-            viewModel.removePatient(patient)
-            onRemoved(patient.patientId)
-            onBack()
-        }, onDismiss = { removing = null })
     }
 }
 
 // Clinician account tab
 @Composable
-fun ClinicianAccountScreen(account: AccountInfo, busy: Boolean, onEditName: () -> Unit, onLogout: () -> Unit) {
+fun ClinicianAccountScreen(
+    account: AccountInfo,
+    busy: Boolean,
+    onEditName: () -> Unit,
+    onLogout: () -> Unit,
+    /** Why logging out failed, if it did. */
+    error: String? = null,
+) {
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
     PairingPage("Account") {
         ReBandCard(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onEditName)) {
@@ -458,6 +488,7 @@ fun ClinicianAccountScreen(account: AccountInfo, busy: Boolean, onEditName: () -
                 Icon(ReBandIcons.ChevronRight, contentDescription = "Edit name", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        error?.let { MessageBanner(it, isError = true) }
         OutlineAction("Log out", MaterialTheme.colorScheme.error, { confirmLogout = true }, Modifier.fillMaxWidth(), loading = busy)
     }
     if (confirmLogout) {
@@ -474,7 +505,15 @@ fun ClinicianAccountScreen(account: AccountInfo, busy: Boolean, onEditName: () -
 
 /** Clinician account whose access an administrator turned off: no patient features. */
 @Composable
-fun PendingVerificationScreen(account: AccountInfo, busy: Boolean, onRefresh: () -> Unit, onEditName: () -> Unit, onLogout: () -> Unit) {
+fun PendingVerificationScreen(
+    account: AccountInfo,
+    busy: Boolean,
+    onRefresh: () -> Unit,
+    onEditName: () -> Unit,
+    onLogout: () -> Unit,
+    /** Why logging out failed, if it did. */
+    error: String? = null,
+) {
     PairingPage("Clinician access paused", topLevel = true) {
         EmptyState(
             ReBandIcons.Pending,
@@ -487,6 +526,7 @@ fun PendingVerificationScreen(account: AccountInfo, busy: Boolean, onRefresh: ()
                 Text(account.email ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        error?.let { MessageBanner(it, isError = true) }
         OutlineAction("Check again", Teal, onRefresh, Modifier.fillMaxWidth())
         OutlineAction("Edit your name", Teal, onEditName, Modifier.fillMaxWidth())
         OutlineAction("Log out", MaterialTheme.colorScheme.error, onLogout, Modifier.fillMaxWidth(), loading = busy)
@@ -495,7 +535,14 @@ fun PendingVerificationScreen(account: AccountInfo, busy: Boolean, onRefresh: ()
 
 /** The backend account type could not be loaded (offline, or server not set up yet). */
 @Composable
-fun AccountLoadErrorScreen(message: String, onRetry: () -> Unit, onContinue: () -> Unit, onLogout: () -> Unit) {
+fun AccountLoadErrorScreen(
+    message: String,
+    onRetry: () -> Unit,
+    onContinue: () -> Unit,
+    onLogout: () -> Unit,
+    /** Why logging out failed, if it did. */
+    logoutError: String? = null,
+) {
     PairingPage("Couldn't load your account", topLevel = true) {
         MessageBanner(message, isError = true)
         Text(
@@ -505,6 +552,7 @@ fun AccountLoadErrorScreen(message: String, onRetry: () -> Unit, onContinue: () 
         )
         PrimaryButton("Try again", onClick = onRetry)
         OutlineAction("Continue to exercises", Teal, onContinue, Modifier.fillMaxWidth())
+        logoutError?.let { MessageBanner(it, isError = true) }
         OutlineAction("Log out", MaterialTheme.colorScheme.error, onLogout, Modifier.fillMaxWidth())
     }
 }

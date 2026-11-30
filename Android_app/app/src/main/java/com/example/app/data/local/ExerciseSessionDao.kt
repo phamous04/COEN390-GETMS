@@ -36,6 +36,17 @@ interface ExerciseSessionDao {
     @Query("DELETE FROM exercise_reps WHERE sessionId = :sessionId AND setType = :setType")
     suspend fun deleteSet(sessionId: String, setType: String)
 
+    /** One analysis per set: analysing a set again (the reference curl was re-recorded) replaces it. */
+    @Upsert
+    suspend fun upsertAnalysis(analysis: ExerciseSetAnalysisEntity)
+
+    /** Restoring from the server must never replace a local analysis. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAnalysesIfAbsent(analyses: List<ExerciseSetAnalysisEntity>)
+
+    @Query("DELETE FROM exercise_set_analysis WHERE sessionId = :sessionId AND setType = :setType")
+    suspend fun deleteAnalyses(sessionId: String, setType: String)
+
     /** Restoring from the server must never replace a local row. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSessionIfAbsent(session: ExerciseSessionEntity): Long
@@ -47,10 +58,18 @@ interface ExerciseSessionDao {
     @Query("UPDATE exercise_sessions SET synced = 1 WHERE id = :id AND updatedAtMillis = :updatedAtMillis")
     suspend fun markSynced(id: String, updatedAtMillis: Long)
 
-    /** Flows left open by an app that was closed are kept as interrupted sessions, never dropped. */
+    /**
+     * Flows left open by an app that was closed are kept as interrupted sessions, never dropped.
+     * The row's totals are only written between sets, so the reps stored during the running set
+     * are counted here (`flags & 1` is RepFlags.CLEAN).
+     */
     @Query(
         "UPDATE exercise_sessions SET status = 'interrupted', synced = 0, updatedAtMillis = :now, " +
-            "interruptionReason = 'The app was closed before the session finished.', " +
+            "interruptionReason = '" + InterruptionReason.APP_CLOSED + "', " +
+            "repCount = MAX(repCount, (SELECT COUNT(*) FROM exercise_reps r " +
+            "WHERE r.sessionId = exercise_sessions.id AND r.setType = 'exercise')), " +
+            "cleanRepCount = MAX(cleanRepCount, (SELECT COUNT(*) FROM exercise_reps r " +
+            "WHERE r.sessionId = exercise_sessions.id AND r.setType = 'exercise' AND (r.flags & 1) != 0)), " +
             "endedAtMillis = COALESCE(endedAtMillis, :now) " +
             "WHERE patientId = :patientId AND status = 'in_progress' AND id != :exceptId AND startedAtMillis IS NOT NULL",
     )

@@ -64,58 +64,107 @@ import com.example.app.ui.theme.TealLight
 
 @Composable
 fun LoginScreen(viewModel: AuthViewModel, onCreateAccount: () -> Unit) {
-    val busy by viewModel.busy.collectAsState()
-    val role by viewModel.role.collectAsState()
+    LoginContent(
+        state = viewModel.formState(),
+        onSelectRole = viewModel::selectRole,
+        onLogin = viewModel::signIn,
+        onCreateAccount = {
+            viewModel.clearMessages()
+            onCreateAccount()
+        },
+    )
+}
+
+/** What login and sign-up show. The app fills it from [AuthViewModel]; previews fill it with sample values. */
+internal data class AuthFormState(
+    val role: LoginRole = LoginRole.Patient,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val info: String? = null,
+    val configured: Boolean = true,
+)
+
+@Composable
+private fun AuthViewModel.formState(): AuthFormState {
+    val role by role.collectAsState()
+    val busy by busy.collectAsState()
+    val error by error.collectAsState()
+    val info by info.collectAsState()
+    return AuthFormState(role, busy, error, info, configured)
+}
+
+/** Draws the login screen; no ViewModel needed (used by previews). */
+@Composable
+internal fun LoginContent(
+    state: AuthFormState,
+    onSelectRole: (LoginRole) -> Unit,
+    onLogin: (String, String) -> Unit,
+    onCreateAccount: () -> Unit,
+) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
 
     AuthLayout(
-        role = role,
-        title = { if (it == LoginRole.Clinician) "Clinician login" else "Patient Login" },
+        state = state,
+        title = { if (it == LoginRole.Clinician) "Clinician login" else "Patient login" },
         subtitle = {
             if (it == LoginRole.Clinician) "Log in as a clinician"
             else "Log in as a patient"
         },
-        viewModel = viewModel,
+        onSelectRole = onSelectRole,
     ) {
         EmailField(email) { email = it }
         PasswordField(password, label = "Password", imeAction = ImeAction.Done) { password = it }
         Spacer(Modifier.height(4.dp))
         PrimaryButton(
             "Log in",
-            onClick = { viewModel.signIn(email, password) },
-            enabled = viewModel.configured,
-            loading = busy,
+            onClick = { onLogin(email, password) },
+            enabled = state.configured,
+            loading = state.busy,
         )
-        SwitchAuthLink("No account?", "Create an account") {
-            viewModel.clearMessages()
-            onCreateAccount()
-        }
+        SwitchAuthLink("No account?", "Create an account", onCreateAccount)
     }
 }
 
 @Composable
 fun SignUpScreen(viewModel: AuthViewModel, onBackToLogin: () -> Unit) {
-    val busy by viewModel.busy.collectAsState()
-    val role by viewModel.role.collectAsState()
-    val clinician = role == LoginRole.Clinician
+    SignUpContent(
+        state = viewModel.formState(),
+        onSelectRole = viewModel::selectRole,
+        onSignUp = viewModel::signUp,
+        onBackToLogin = {
+            viewModel.clearMessages()
+            onBackToLogin()
+        },
+    )
+}
+
+/** Draws the sign-up screen; no ViewModel needed (used by previews). */
+@Composable
+internal fun SignUpContent(
+    state: AuthFormState,
+    onSelectRole: (LoginRole) -> Unit,
+    onSignUp: (email: String, password: String, confirm: String, fullName: String, clinician: Boolean) -> Unit,
+    onBackToLogin: () -> Unit,
+) {
+    val clinician = state.role == LoginRole.Clinician
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var confirm by rememberSaveable { mutableStateOf("") }
     var fullName by rememberSaveable { mutableStateOf("") }
 
     AuthLayout(
-        role = role,
+        state = state,
         title = { if (it == LoginRole.Clinician) "Create a clinician account" else "Create your account" },
         subtitle = {
             if (it == LoginRole.Clinician) "Invite your patients and follow their progress once they agree to share it."
             else "Sign up to start your guided rehabilitation."
         },
-        viewModel = viewModel,
+        onSelectRole = onSelectRole,
     ) {
         AnimatedVisibility(visible = clinician, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             Banner(
-                "Once your account is created, go to your setting to view your clinician code.",
+                "Once your account is created, open the \"My code\" tab to create your clinician code.",
                 isError = false,
             )
         }
@@ -137,14 +186,11 @@ fun SignUpScreen(viewModel: AuthViewModel, onBackToLogin: () -> Unit) {
         Spacer(Modifier.height(4.dp))
         PrimaryButton(
             if (clinician) "Create clinician account" else "Create user account",
-            onClick = { viewModel.signUp(email, password, confirm, fullName, clinician) },
-            enabled = viewModel.configured,
-            loading = busy,
+            onClick = { onSignUp(email, password, confirm, fullName, clinician) },
+            enabled = state.configured,
+            loading = state.busy,
         )
-        SwitchAuthLink("Have an account?", "Log in") {
-            viewModel.clearMessages()
-            onBackToLogin()
-        }
+        SwitchAuthLink("Have an account?", "Log in", onBackToLogin)
     }
 }
 
@@ -202,14 +248,12 @@ private fun RoleToggle(selected: LoginRole, onSelect: (LoginRole) -> Unit) {
 
 @Composable
 private fun AuthLayout(
-    role: LoginRole,
+    state: AuthFormState,
     title: (LoginRole) -> String,
     subtitle: (LoginRole) -> String,
-    viewModel: AuthViewModel,
+    onSelectRole: (LoginRole) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val error by viewModel.error.collectAsState()
-    val info by viewModel.info.collectAsState()
     Column(
         Modifier
             .fillMaxSize()
@@ -222,9 +266,9 @@ private fun AuthLayout(
     ) {
         ReBandLogo(large = true)
         Spacer(Modifier.height(12.dp))
-        RoleToggle(role, viewModel::selectRole)
+        RoleToggle(state.role, onSelectRole)
         Spacer(Modifier.height(4.dp))
-        Crossfade(targetState = role, label = "authHeader") { shown ->
+        Crossfade(targetState = state.role, label = "authHeader") { shown ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(title(shown), style = MaterialTheme.typography.headlineMedium)
                 val sub = subtitle(shown)
@@ -234,11 +278,11 @@ private fun AuthLayout(
             }
         }
         Spacer(Modifier.height(4.dp))
-        if (!viewModel.configured) {
+        if (!state.configured) {
             Banner("Supabase is not configured. Add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY to local.properties, then rebuild.", isError = true)
         }
-        error?.let { Banner(it, isError = true) }
-        info?.let { Banner(it, isError = false) }
+        state.error?.let { Banner(it, isError = true) }
+        state.info?.let { Banner(it, isError = false) }
         content()
     }
 }

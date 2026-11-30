@@ -49,6 +49,7 @@ import com.example.app.ui.components.IconBadge
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.theme.Teal
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -196,9 +197,11 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     dismissLabel: String = "Cancel",
+    /** Tapping outside or pressing back. Pass an empty lambda when one of the two buttons must be chosen. */
+    onDismissRequest: () -> Unit = onDismiss,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onDismissRequest,
         title = { Text(title) },
         text = { Text(text, style = MaterialTheme.typography.bodyLarge) },
         confirmButton = {
@@ -257,11 +260,11 @@ fun EditNameDialog(
     )
 }
 
-/** "Nov 16, 2026" from a Postgres timestamptz; falls back to the date part. */
+/** "Nov 16, 2026" (the day in the phone's time zone) from a Postgres timestamptz; falls back to the date part. */
 fun formatDate(iso: String?): String {
     if (iso.isNullOrBlank()) return "—"
     return try {
-        OffsetDateTime.parse(iso).format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()))
+        OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()))
     } catch (e: Exception) {
         iso.take(10)
     }

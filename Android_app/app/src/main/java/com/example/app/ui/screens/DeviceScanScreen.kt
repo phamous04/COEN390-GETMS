@@ -70,7 +70,6 @@ private val blePermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
 fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-    var showAll by rememberSaveable { mutableStateOf(false) }
     var hasScanned by rememberSaveable { mutableStateOf(false) }
     var connectRequested by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
@@ -112,6 +111,38 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
     }
     DisposableEffect(Unit) { onDispose { viewModel.stopScan() } }
 
+    DeviceScanContent(
+        state = state,
+        bluetoothSupported = viewModel.isBluetoothSupported,
+        permissionDenied = permissionDenied,
+        hasScanned = hasScanned,
+        onBack = onBack,
+        onScan = ::onScanClick,
+        onStopScan = viewModel::stopScan,
+        onGrantPermission = { requestPermissions.launch(blePermissions) },
+        onEnableBluetooth = { enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) },
+        onConnect = { device ->
+            connectRequested = true
+            viewModel.connect(device)
+        },
+    )
+}
+
+/** Draws the scan screen from [state]; no Bluetooth or ViewModel needed (used by previews). */
+@Composable
+internal fun DeviceScanContent(
+    state: WearableUiState,
+    bluetoothSupported: Boolean,
+    permissionDenied: Boolean,
+    hasScanned: Boolean,
+    onBack: () -> Unit,
+    onScan: () -> Unit,
+    onStopScan: () -> Unit,
+    onGrantPermission: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+    onConnect: (BleDevice) -> Unit,
+) {
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val shown = if (showAll) state.devices else state.devices.filter { it.isGetms }
     val rebandCount = state.devices.count { it.isGetms }
 
@@ -135,13 +166,13 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
         }
         item { WearableStatusCard(state, simple = true) }
 
-        if (!viewModel.isBluetoothSupported) {
+        if (!bluetoothSupported) {
             item { Notice("This phone does not support Bluetooth Low Energy.") }
         }
         if (permissionDenied) {
             item {
                 Notice("Bluetooth permission was denied. ReBand needs it to find and connect to your wearable.") {
-                    TextButton(onClick = { requestPermissions.launch(blePermissions) }) {
+                    TextButton(onClick = onGrantPermission) {
                         Text("Grant permission", color = Teal)
                     }
                 }
@@ -150,7 +181,7 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
         if (state.status == WearableStatus.BluetoothOff) {
             item {
                 Notice("Bluetooth is turned off.") {
-                    TextButton(onClick = { enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }) {
+                    TextButton(onClick = onEnableBluetooth) {
                         Text("Turn on Bluetooth", color = Teal)
                     }
                 }
@@ -160,7 +191,7 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
         item {
             if (state.isScanning) {
                 OutlinedButton(
-                    onClick = viewModel::stopScan,
+                    onClick = onStopScan,
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.5.dp, Orange),
@@ -171,8 +202,8 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
             } else {
                 PrimaryButton(
                     "Scan for Devices",
-                    onClick = ::onScanClick,
-                    enabled = viewModel.isBluetoothSupported && state.status != WearableStatus.Connecting,
+                    onClick = onScan,
+                    enabled = bluetoothSupported && state.status != WearableStatus.Connecting,
                 )
             }
         }
@@ -210,10 +241,7 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
             DeviceRow(
                 device = device,
                 connecting = state.status == WearableStatus.Connecting,
-                onConnect = {
-                    connectRequested = true
-                    viewModel.connect(device)
-                },
+                onConnect = { onConnect(device) },
             )
         }
         item { Spacer(Modifier.height(16.dp)) }

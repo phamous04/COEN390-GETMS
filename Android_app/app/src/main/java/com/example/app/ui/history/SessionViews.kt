@@ -18,11 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,14 +27,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.app.ble.DeviceErrorFlags
 import com.example.app.data.DayActivity
 import com.example.app.data.SessionMetrics
 import com.example.app.data.WeeklyActivity
+import com.example.app.data.analysis.RepAnalysis
+import com.example.app.data.analysis.SetAnalysis
+import com.example.app.data.analysis.StabilityScore
+import com.example.app.data.analysis.VelocityMetrics
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseType
 import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SessionWithReps
+import com.example.app.data.local.SetType
+import com.example.app.data.local.toMeasure
 import com.example.app.ui.components.ReBandCard
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.exercise.Arm
@@ -53,6 +54,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.roundToInt
 
 // --- Formatting ------------------------------------------------------------------------------
 
@@ -84,12 +86,12 @@ fun statusColor(status: String): Color = when (status) {
 @Composable
 private fun currentLocale(): Locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
 
-private val SessionWithReps.startMillis get() = session.startedAtMillis ?: session.createdAtMillis
+internal val SessionWithReps.startMillis get() = session.startedAtMillis ?: session.createdAtMillis
 
 // --- History list ----------------------------------------------------------------------------
 
 @Composable
-fun SessionListItem(data: SessionWithReps, onClick: () -> Unit) {
+fun SessionListItem(data: SessionWithReps, showSyncState: Boolean = false, onClick: () -> Unit) {
     val s = data.session
     ReBandCard(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -105,16 +107,36 @@ fun SessionListItem(data: SessionWithReps, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "${s.repCount} ${if (s.repCount == 1) "rep" else "reps"} · ${SessionMetrics.clock(s.durationMs)}",
+                    listOfNotNull(
+                        "${s.repCount} ${if (s.repCount == 1) "rep" else "reps"}",
+                        if (s.setsPlanned > 1) "${s.setsCompleted} of ${s.setsPlanned} sets" else null,
+                        SessionMetrics.clock(s.durationMs),
+                    ).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                // Patient's own list only: whether this session has reached the server yet.
+                if (showSyncState) {
+                    Text(
+                        if (s.synced) "Synced" else "Saved on phone",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (s.synced) MaterialTheme.colorScheme.onSurfaceVariant else Orange,
+                    )
+                }
+                val sets = data.exerciseSets
+                if (sets.size > 1) {
+                    Text(
+                        sets.entries.joinToString(" · ") { (set, reps) -> "Set $set: ${reps.size} ${if (reps.size == 1) "rep" else "reps"}" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Icon(ReBandIcons.ChevronRight, contentDescription = "Open session", tint = Teal)
         }
     }
 }
 
-// --- Session details (summary, history detail, clinician view) ---------------------------------
+// --- Session details (the clinician's view; behind "See details" in the patient's review) ------
 
 @Composable
 fun SessionDetailContent(data: SessionWithReps) {
@@ -128,28 +150,60 @@ fun SessionDetailContent(data: SessionWithReps) {
             InfoRow("Date", "${formatSessionDate(data.startMillis)} · ${formatSessionTime(s.startedAtMillis)}")
             InfoRow("Duration", SessionMetrics.clock(s.durationMs))
             InfoRow("Exercising arm", armLabel(s.exercisingArm))
-            InfoRow("Repetitions", if (s.targetReps > 0) "${s.repCount} of ${s.targetReps}" else "${s.repCount}")
+            InfoRow("Repetitions", "${s.repCount}")
             InfoRow("Clean repetitions", "${s.cleanRepCount}")
+            if (s.setsPlanned > 1) InfoRow("Sets completed", "${s.setsCompleted} of ${s.setsPlanned}")
+            if (s.targetReps > 0) InfoRow("Target per set", "${s.targetReps} reps")
             s.interruptionReason?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
         }
     }
     ComparisonSection(data)
-    // Per-rep numbers and recording quality are secondary: one tap away instead of always shown.
-    var showDetails by rememberSaveable(s.id) { mutableStateOf(false) }
-    TextButton(onClick = { showDetails = !showDetails }) {
-        Text(if (showDetails) "Hide rep details" else "Show rep details", color = Teal, style = MaterialTheme.typography.titleMedium)
+    SetTableCard(data)
+    AnalysisSections(data)
+    RepetitionSection(
+        "Healthy-arm reference curl",
+        listOfNotNull(data.referenceRep),
+        emptyText = "No reference curl was saved.",
+        analysis = remember(data) { data.analysis(SetType.REFERENCE) },
+    )
+    ExerciseSetSections(data)
+    QualitySection(data)
+}
+
+/** The exercising-arm reps, one card per set (a single card for sessions recorded before sets existed). */
+@Composable
+private fun ExerciseSetSections(data: SessionWithReps) {
+    val sets = data.exerciseSets
+    val setCount = maxOf(data.session.setsPlanned, sets.keys.maxOrNull() ?: 0)
+    if (setCount <= 1) {
+        RepetitionSection(
+            "Exercising-arm repetitions",
+            data.exerciseReps,
+            emptyText = "No repetitions were counted.",
+            analysis = remember(data) { data.analysis(SetType.EXERCISE) },
+        )
+        return
     }
-    if (showDetails) {
-        RepetitionSection("Reference curl (healthy arm)", listOfNotNull(data.referenceRep), emptyText = "No reference curl was saved.")
-        RepetitionSection("Your repetitions", data.exerciseReps, emptyText = "No repetitions were counted.")
-        QualitySection(data)
+    for (set in 1..setCount) {
+        val reps = sets[set].orEmpty()
+        val summary = SessionMetrics.summarize(reps)
+        RepetitionSection(
+            "Exercising arm · Set $set of $setCount",
+            reps,
+            emptyText = "No repetitions were recorded for this set.",
+            summary = if (reps.isEmpty()) null else {
+                "${summary.repCount} ${if (summary.repCount == 1) "rep" else "reps"} · ${summary.cleanCount} clean · " +
+                    "mean range ${SessionMetrics.format(summary.meanRomDeg, SessionMetrics.MetricUnit.DEGREES)}"
+            },
+            analysis = remember(data, set) { data.analysis(SetType.EXERCISE, set) },
+        )
     }
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
+internal fun InfoRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -163,7 +217,8 @@ fun ComparisonSection(data: SessionWithReps) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Healthy vs exercising arm", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Healthy = your reference curl. Exercising = average of your reps. Measurements only, not a diagnosis.",
+                "Healthy = your reference curl. Exercising = average of your reps across all sets, unless noted. " +
+                    "Measurements only, not a diagnosis.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -198,24 +253,38 @@ fun ComparisonSection(data: SessionWithReps) {
 }
 
 @Composable
-fun RepetitionSection(title: String, reps: List<ExerciseRepEntity>, emptyText: String) {
+fun RepetitionSection(
+    title: String,
+    reps: List<ExerciseRepEntity>,
+    emptyText: String,
+    summary: String? = null,
+    /** The set's stored analysis, when there is one: its per-rep stability score and mean velocity. */
+    analysis: SetAnalysis? = null,
+) {
     ReBandCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
+            summary?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (reps.isEmpty()) {
                 Text(emptyText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             reps.forEachIndexed { i, r ->
                 if (i > 0) HorizontalDivider()
-                RepRow(r)
+                RepRow(r, analysis?.reps?.firstOrNull { it.repIndex == r.repIndex })
             }
         }
     }
 }
 
 @Composable
-private fun RepRow(r: ExerciseRepEntity) {
+private fun RepRow(r: ExerciseRepEntity, analysis: RepAnalysis?) {
     val clean = r.flags and com.example.app.ble.RepFlags.CLEAN != 0
+    // Both come from the Rep Event alone, so they are shown for sessions without a stored analysis too.
+    val measure = remember(r) { r.toMeasure() }
+    val stability = analysis?.stability ?: StabilityScore.ofRep(measure).score
+    val velocity = analysis?.meanVelocityDegPerS ?: VelocityMetrics.ofRep(measure)?.meanDegPerS
     Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Rep ${r.repIndex}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -232,6 +301,12 @@ private fun RepRow(r: ExerciseRepEntity) {
         )
         Text(
             "Twist ${r.twistDeg}° · swing ${r.swingDeg}° · out of plane ${r.planeDeg}°",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "Stability ${stability.roundToInt()} of 100 · mean velocity " +
+                SessionMetrics.format(velocity, SessionMetrics.MetricUnit.DEGREES_PER_SECOND),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -259,8 +334,9 @@ private fun QualitySection(data: SessionWithReps) {
             InfoRow("Reps with late motion samples", "${ex.missingSampleReps}")
             InfoRow("Reps with sensor saturation", "${ex.saturatedReps}")
             s.firmwareVersion?.let { InfoRow("Firmware", "${it shr 8}.${it and 0xFF}") }
-            if (s.deviceErrorFlags and DeviceErrorFlags.ADC_UNCALIBRATED != 0) {
-                Text("The wearable's ADC calibration data is missing, so mV values are approximate.", style = MaterialTheme.typography.bodySmall, color = Orange)
+            InfoRow("Device error flags", if (s.deviceErrorFlags == 0) "None" else "0x%02X".format(s.deviceErrorFlags))
+            SessionMetrics.deviceFlagNotes(s.deviceErrorFlags).takeIf { it.isNotEmpty() }?.let {
+                Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Orange)
             }
             if (data.exerciseReps.size < s.repCount) {
                 Text(

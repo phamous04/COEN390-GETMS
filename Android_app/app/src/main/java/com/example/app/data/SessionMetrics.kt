@@ -1,5 +1,6 @@
 package com.example.app.data
 
+import com.example.app.ble.DeviceErrorFlags
 import com.example.app.ble.RepFlags
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.SessionWithReps
@@ -10,14 +11,16 @@ import kotlin.math.abs
  * Comparison of the healthy-arm reference with the exercising arm, built only from measured
  * firmware values. No score or clinical interpretation is derived.
  *
- * Aggregation rule for the exercising arm: the arithmetic mean over **all counted reps** of the
- * set (clean or not), as stored from the Rep Events; the best (maximum) range of motion is shown
- * as well. The reference side is the single reference rep. Calibration rows compare the values
- * each arm's calibration reported.
+ * Aggregation rule for the exercising arm: the arithmetic mean over **all counted reps** of
+ * **every set** (clean or not), as stored from the Rep Events; the best (maximum) range of motion
+ * is shown as well. The reference side is the single reference rep. Calibration rows compare the
+ * values each arm's calibration reported.
  */
 object SessionMetrics {
 
-    enum class MetricUnit(val suffix: String) { DEGREES("°"), SECONDS(" s"), PERCENT_MVC("% MVC"), MILLIVOLTS(" mV") }
+    enum class MetricUnit(val suffix: String) {
+        DEGREES("°"), SECONDS(" s"), PERCENT_MVC("% MVC"), MILLIVOLTS(" mV"), DEGREES_PER_SECOND("°/s")
+    }
 
     data class ComparisonRow(
         val label: String,
@@ -100,6 +103,14 @@ object SessionMetrics {
         if (flags and RepFlags.NOT_CLEAN_TWIST != 0) add("Forearm twisted")
         if (flags and RepFlags.NOT_CLEAN_SWING != 0) add("Upper arm swung")
         if (flags and RepFlags.NOT_CLEAN_PLANE != 0) add("Moved out of the curl plane")
+    }
+
+    /** Plain-language notes for the GETMS_ERR_* flags the wearable reported during a session. */
+    fun deviceFlagNotes(flags: Int): List<String> = buildList {
+        if (flags and DeviceErrorFlags.ADC_UNCALIBRATED != 0) add("ADC calibration missing (mV values are approximate)")
+        if (flags and DeviceErrorFlags.MTU_TOO_SMALL != 0) add("Bluetooth MTU too small")
+        if (flags and DeviceErrorFlags.IMU1_MISSING != 0) add("Upper-arm motion sensor missing")
+        if (flags and DeviceErrorFlags.IMU2_MISSING != 0) add("Forearm motion sensor missing")
     }
 
     fun format(value: Double?, unit: MetricUnit): String {

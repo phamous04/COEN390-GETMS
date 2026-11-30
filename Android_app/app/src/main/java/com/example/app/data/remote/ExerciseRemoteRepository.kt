@@ -1,7 +1,10 @@
 package com.example.app.data.remote
 
+import com.example.app.data.SessionRecording
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionEntity
+import com.example.app.data.local.ExerciseSetAnalysisEntity
+import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SessionWithReps
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
@@ -21,16 +24,29 @@ import java.time.OffsetDateTime
 data class PatientActivity(val patientId: String, val lastCompletedAtMillis: Long?, val completedSessions: Int)
 
 sealed interface RemoteSessions {
-    data class Ok(val sessions: List<SessionWithReps>) : RemoteSessions
+    /** [recordings]: the raw sensor files linked to each session, by session id (absent for a session without any). */
+    data class Ok(
+        val sessions: List<SessionWithReps>,
+        val recordings: Map<String, List<SessionRecording>> = emptyMap(),
+    ) : RemoteSessions
     /** The caller is not the patient and has no active, verified clinician assignment. */
     data object NoAccess : RemoteSessions
 }
 
+/** The server calls behind exercise sessions; unit tests replace it with an in-memory server. */
+interface ExerciseSessionRemote {
+    suspend fun save(session: SessionWithReps, recordings: List<SessionRecording>)
+    suspend fun sessions(patientId: String): RemoteSessions
+    suspend fun assignedPatientsActivity(): List<PatientActivity>
+}
+
 /**
- * Supabase side of exercise sessions. See supabase/migrations/20261118000000_exercise_sessions.sql.
+ * Supabase side of exercise sessions. See supabase/migrations/20261118000000_exercise_sessions.sql,
+ * 20261126000000_exercise_sets.sql (sets), 20261129000000_set_analysis.sql (set analysis) and
+ * 20261130000000_session_recordings.sql (raw sensor files).
  * The server takes the patient id from the session JWT; the app never sends it for writes.
  */
-class ExerciseRemoteRepository {
+class ExerciseRemoteRepository : ExerciseSessionRemote {
     private suspend fun call(function: String, params: JsonObject? = null): JsonElement {
         if (!SupabaseProvider.configured) throw PairingException(PairingException.Kind.ServerNotReady)
         try {
@@ -45,22 +61,24 @@ class ExerciseRemoteRepository {
     }
 
     /** Uploads one finished session; safe to repeat (the server ignores a known id). */
-    suspend fun save(session: SessionWithReps) {
+    override suspend fun save(session: SessionWithReps, recordings: List<SessionRecording>) {
         call(
             "save_exercise_session",
             buildJsonObject {
                 put("p_session", ExerciseJson.sessionToJson(session.session))
                 put("p_reps", ExerciseJson.repsToJson(session.reps))
+                put("p_analysis", ExerciseJson.analysesToJson(session.analyses))
+                put("p_recordings", ExerciseJson.recordingsToJson(recordings))
             },
         )
     }
 
-    suspend fun sessions(patientId: String): RemoteSessions {
+    override suspend fun sessions(patientId: String): RemoteSessions {
         val json = call("get_exercise_sessions", buildJsonObject { put("p_patient_id", patientId) })
         return ExerciseJson.sessions(json, patientId)
     }
 
-    suspend fun assignedPatientsActivity(): List<PatientActivity> =
+    override suspend fun assignedPatientsActivity(): List<PatientActivity> =
         ExerciseJson.activity(call("get_assigned_patients_activity"))
 }
 
@@ -79,6 +97,8 @@ object ExerciseJson {
         put("rep_count", s.repCount)
         put("clean_rep_count", s.cleanRepCount)
         put("target_reps", s.targetReps)
+        put("sets_planned", s.setsPlanned)
+        put("sets_completed", s.setsCompleted)
         put("reference_captured_at", s.referenceCapturedAtMillis?.let(::iso))
         put("reference_rom_ref_deg_x10", s.referenceRomRefX10)
         put("reference_mvc_mv", s.referenceMvcMv)
@@ -99,6 +119,7 @@ object ExerciseJson {
             add(
                 buildJsonObject {
                     put("set_type", r.setType)
+                    put("set_index", r.setIndex)
                     put("rep_index", r.repIndex)
                     put("start_ms", r.startMs)
                     put("duration_ms", r.durationMs)
@@ -114,19 +135,49 @@ object ExerciseJson {
         }
     }
 
+    /** One entry per stored set analysis, as jsonb. A row whose text is not a JSON object is left out. */
+    fun analysesToJson(analyses: List<ExerciseSetAnalysisEntity>): JsonArray = buildJsonArray {
+        analyses.forEach { a ->
+            val analysis = runCatching { Json.parseToJsonElement(a.json) }.getOrNull() as? JsonObject ?: return@forEach
+            add(
+                buildJsonObject {
+                    put("set_type", a.setType)
+                    put("set_index", a.setIndex)
+                    put("analysis", analysis)
+                },
+            )
+        }
+    }
+
+    /** The session's raw sensor files: `<patient>/<recording_id>.getms` in the recordings bucket. */
+    fun recordingsToJson(recordings: List<SessionRecording>): JsonArray = buildJsonArray {
+        recordings.forEach { r ->
+            add(
+                buildJsonObject {
+                    put("recording_id", r.recordingId)
+                    put("set_type", r.setType)
+                    put("set_index", r.setIndex)
+                    put("started_at", iso(r.startedAtMillis))
+                },
+            )
+        }
+    }
+
     fun sessions(json: JsonElement, patientId: String): RemoteSessions {
         val o = json as? JsonObject ?: error("Unexpected response from server")
         if (o.string("result") != "ok") return RemoteSessions.NoAccess
+        val recordings = mutableMapOf<String, List<SessionRecording>>()
         val list = (o["sessions"] as? JsonArray).orEmpty().map { item ->
             val s = item as JsonObject
             val id = s.string("id") ?: error("session id missing")
+            val status = s.string("status") ?: "interrupted"
             val session = ExerciseSessionEntity(
                 id = id,
                 patientId = patientId,
                 exerciseType = s.string("exercise_type") ?: "bicep_curl",
                 exercisingArm = s.string("exercising_arm") ?: "",
                 referenceArm = s.string("reference_arm") ?: "",
-                status = s.string("status") ?: "interrupted",
+                status = status,
                 createdAtMillis = millis(s.string("created_at")) ?: 0L,
                 startedAtMillis = millis(s.string("started_at")),
                 endedAtMillis = millis(s.string("ended_at")),
@@ -134,6 +185,9 @@ object ExerciseJson {
                 repCount = s.int("rep_count") ?: 0,
                 cleanRepCount = s.int("clean_rep_count") ?: 0,
                 targetReps = s.int("target_reps") ?: 0,
+                // A server without the sets migration has neither field: such a session was one set.
+                setsPlanned = s.int("sets_planned") ?: 1,
+                setsCompleted = s.int("sets_completed") ?: if (status == SessionStatus.COMPLETED) 1 else 0,
                 referenceCapturedAtMillis = millis(s.string("reference_captured_at")),
                 referenceRomRefX10 = s.int("reference_rom_ref_deg_x10"),
                 referenceMvcMv = s.int("reference_mvc_mv"),
@@ -155,6 +209,7 @@ object ExerciseJson {
                 ExerciseRepEntity(
                     sessionId = id,
                     setType = r.string("set_type") ?: "exercise",
+                    setIndex = r.int("set_index") ?: 1,
                     repIndex = r.int("rep_index") ?: 0,
                     startMs = r.long("start_ms") ?: 0,
                     durationMs = r.int("duration_ms") ?: 0,
@@ -167,9 +222,31 @@ object ExerciseJson {
                     flags = r.int("flags") ?: 0,
                 )
             }
-            SessionWithReps(session, reps)
+            // A server without the set-analysis migration returns no "set_analysis".
+            val analyses = (s["set_analysis"] as? JsonArray).orEmpty().mapNotNull { aItem ->
+                val a = aItem as? JsonObject ?: return@mapNotNull null
+                val analysis = a["analysis"] as? JsonObject ?: return@mapNotNull null
+                ExerciseSetAnalysisEntity(
+                    sessionId = id,
+                    setType = a.string("set_type") ?: return@mapNotNull null,
+                    setIndex = a.int("set_index") ?: 1,
+                    json = analysis.toString(),
+                )
+            }
+            // A server without the session-recordings migration returns no "raw_recordings".
+            val files = (s["raw_recordings"] as? JsonArray).orEmpty().mapNotNull { fItem ->
+                val f = fItem as? JsonObject ?: return@mapNotNull null
+                SessionRecording(
+                    recordingId = f.string("recording_id") ?: return@mapNotNull null,
+                    setType = f.string("set_type") ?: return@mapNotNull null,
+                    setIndex = f.int("set_index") ?: 1,
+                    startedAtMillis = millis(f.string("started_at")) ?: 0L,
+                )
+            }
+            if (files.isNotEmpty()) recordings[id] = files
+            SessionWithReps(session, reps, analyses)
         }
-        return RemoteSessions.Ok(list)
+        return RemoteSessions.Ok(list, recordings)
     }
 
     fun activity(json: JsonElement): List<PatientActivity> = (json as? JsonArray).orEmpty().map { item ->
