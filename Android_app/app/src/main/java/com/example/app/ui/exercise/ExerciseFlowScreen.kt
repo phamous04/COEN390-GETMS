@@ -5,9 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -38,7 +36,7 @@ import com.example.app.data.SessionMetrics.MetricUnit
 import com.example.app.data.local.SessionWithReps
 import com.example.app.ui.components.PrimaryButton
 import com.example.app.ui.components.ReBandCard
-import com.example.app.ui.history.SessionDetailContent
+import com.example.app.ui.history.PatientSessionReview
 import com.example.app.ui.history.SetAnalysisCard
 import com.example.app.ui.pairing.ConfirmDialog
 import com.example.app.ui.pairing.LoadingBlock
@@ -57,8 +55,9 @@ import kotlinx.coroutines.launch
 fun ExerciseFlowScreen(
     viewModel: ExerciseViewModel,
     savedSession: (String) -> Flow<SessionWithReps?>,
+    /** The session before a saved one, for the review's "since last session". */
+    previousSession: (String) -> Flow<SessionWithReps?>,
     onConnectWearable: () -> Unit,
-    onOpenHistory: () -> Unit,
     onExit: () -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
@@ -133,7 +132,7 @@ fun ExerciseFlowScreen(
             FlowStep.READY -> ReadyStep(state, viewModel)
             FlowStep.RECORDING, FlowStep.FINISHING -> RecordingStep(state, viewModel, onConnectWearable)
             FlowStep.REST_BETWEEN_SETS -> RestStep(state, viewModel, onEndSession = { confirmEnd = true })
-            FlowStep.SUMMARY -> SummaryStep(state, savedSession, onOpenHistory, onDone = { viewModel.cancelFlow(); onExit() })
+            FlowStep.SUMMARY -> SummaryStep(state, savedSession, previousSession, onDone = { viewModel.cancelFlow(); onExit() })
         }
     }
 
@@ -444,20 +443,19 @@ private fun RestStep(state: ExerciseUiState, vm: ExerciseViewModel, onEndSession
 private fun SummaryStep(
     state: ExerciseUiState,
     savedSession: (String) -> Flow<SessionWithReps?>,
-    onOpenHistory: () -> Unit,
+    previousSession: (String) -> Flow<SessionWithReps?>,
     onDone: () -> Unit,
 ) {
     val id = state.savedSessionId ?: return
     val flow = remember(id) { savedSession(id) }
+    val before = remember(id) { previousSession(id) }
     val data by flow.collectAsState(initial = null)
+    val previous by before.collectAsState(initial = null)
     val session = data
     if (session == null) {
         LoadingBlock("Loading saved session…")
+        PrimaryButton("Done", onClick = onDone)
     } else {
-        MessageBanner("Session saved.", isError = false)
-        SessionDetailContent(session)
+        PatientSessionReview(session, previous, onDone)
     }
-    Spacer(Modifier.height(4.dp))
-    PrimaryButton("Done", onClick = onDone)
-    OutlineAction("View history", Teal, onOpenHistory, Modifier.fillMaxWidth())
 }

@@ -58,7 +58,7 @@ import com.example.app.ui.screens.HistoryViewModel
 import com.example.app.ui.exercise.ExerciseFlowScreen
 import com.example.app.ui.exercise.ExerciseViewModel
 import com.example.app.ui.history.PatientHistoryScreen
-import com.example.app.ui.history.SessionDetailScreen
+import com.example.app.ui.history.PatientSessionReviewScreen
 import com.example.app.ui.screens.HomeScreen
 import com.example.app.ui.screens.LoadingScreen
 import com.example.app.ui.screens.LoginRole
@@ -79,7 +79,7 @@ object Routes {
     const val DEVICES = "devices"
     // Teammates' developer sensor screen (no longer linked from Home).
     const val SENSOR = "sensor"
-    // Bicep Curl workflow: reference, calibration, recording, summary.
+    // Bicep Curl workflow: reference, calibration, recording, patient review.
     const val EXERCISE_FLOW = "exercise/bicep-curl"
     const val SESSION = "history/session/{sessionId}"
     fun session(sessionId: String) = "history/session/$sessionId"
@@ -351,14 +351,15 @@ private fun MainNavHost(
             ) { entry ->
                 val sessionId = entry.arguments?.getString("sessionId").orEmpty()
                 val flow = remember(sessionId, patientId) { history.session(sessionId) }
-                SessionDetailScreen(flow, onBack = { nav.popBackStack() })
+                val previous = remember(sessionId, patientId) { history.previousSession(sessionId) }
+                PatientSessionReviewScreen(flow, previous, onBack = { nav.popBackStack() })
             }
             composable(Routes.EXERCISE_FLOW) {
                 ExerciseFlowScreen(
                     viewModel = exercise,
                     savedSession = history::session,
+                    previousSession = history::previousSession,
                     onConnectWearable = { nav.navigate(Routes.DEVICES) },
-                    onOpenHistory = { openTab(Routes.HISTORY) },
                     onExit = { nav.popBackStack() },
                 )
             }

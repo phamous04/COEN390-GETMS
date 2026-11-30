@@ -2,9 +2,7 @@ package com.example.app.data.local
 
 import com.example.app.ble.EmgPacket
 import com.example.app.ble.ImuPacket
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
@@ -16,6 +14,7 @@ class InvalidRecordingFile(message: String) : IOException(message)
 
 /** Version 1: big-endian length + payload + CRC32 frames. Each packet is fsynced.
  * Only a torn final frame in an unsealed recording may be removed during recovery.
+ * Frames are read back by [RecordingFrames], here and in the clinician's raw EMG viewer.
  */
 class RecordingFileStore(
     private val directory: File,
@@ -57,77 +56,24 @@ class RecordingFileStore(
     fun inspect(recording: RecordingEntity, allowPartial: Boolean = false): Inspection {
         val file = linkedFile(recording)
         if (file.length() > MAX_FILE_BYTES) throw InvalidRecordingFile("Recording exceeds the upload size limit")
+        val expected = RecordingFrame.Header(recording.id, recording.userId.orEmpty(), recording.sessionId,
+            recording.exercise, recording.arm, recording.startedAtMillis)
         RandomAccessFile(file, "r").use { input ->
-            var header = false
             var footer: Footer? = null
-            var valid = 0L
+            // Timestamps use receipt wall time and monotonic elapsed time.
             var lastTime = recording.startedAtMillis
             var elapsed = 0L
-            while (input.filePointer < input.length()) {
-                if (footer != null) throw InvalidRecordingFile("Data found after recording footer")
-                if (input.length() - input.filePointer < 4) {
-                    if (allowPartial && header) break
-                    throw InvalidRecordingFile("Incomplete frame length")
-                }
-                val length = input.readInt()
-                if (length !in 1..MAX_FRAME_BYTES) throw InvalidRecordingFile("Invalid frame length")
-                if (input.length() - input.filePointer < length + 4L) {
-                    if (allowPartial && header) break
-                    throw InvalidRecordingFile("Incomplete sensor frame")
-                }
-                val bytes = ByteArray(length)
-                input.readFully(bytes)
-                if (input.readInt() != CRC32().apply { update(bytes) }.value.toInt()) {
-                    throw InvalidRecordingFile("Sensor frame checksum failed")
-                }
-                try {
-                    DataInputStream(ByteArrayInputStream(bytes)).use { frame ->
-                        when (frame.readUnsignedByte()) {
-                            1 -> {
-                                if (header || frame.readUTF() != "GETMS" || frame.readInt() != 1 ||
-                                    frame.readUTF() != recording.id || frame.readUTF() != recording.userId.orEmpty() ||
-                                    frame.readUTF() != recording.sessionId || frame.readUTF() != recording.exercise ||
-                                    frame.readUTF() != recording.arm || frame.readLong() != recording.startedAtMillis
-                                ) throw InvalidRecordingFile("Recording header does not match metadata")
-                                header = true
-                            }
-                            2, 3 -> {
-                                if (!header) throw InvalidRecordingFile("Missing recording header")
-                                // Type remains in bytes[0]; timestamps use receipt wall time and monotonic elapsed time.
-                                lastTime = frame.readLong()
-                                val nextElapsed = frame.readLong()
-                                if (nextElapsed < elapsed) throw InvalidRecordingFile("Invalid packet time")
-                                elapsed = nextElapsed
-                                frame.readInt() // BLE sequence
-                                frame.readLong() // BLE packet t0Us
-                                val count = frame.readInt()
-                                if (count !in 1..1024) throw InvalidRecordingFile("Invalid sample count")
-                                repeat(count) {
-                                    frame.readLong() // sensor timestampUs
-                                    if (bytes[0].toInt() == 2) frame.readInt() else repeat(4) {
-                                        if (!frame.readFloat().isFinite()) throw InvalidRecordingFile("Invalid IMU value")
-                                    }
-                                }
-                            }
-                            4 -> {
-                                if (!header) throw InvalidRecordingFile("Missing recording header")
-                                val end = frame.readLong()
-                                val duration = frame.readLong()
-                                val status = RecordingStatus.valueOf(frame.readUTF())
-                                if (duration < elapsed || status !in setOf(RecordingStatus.COMPLETED, RecordingStatus.INTERRUPTED)) {
-                                    throw InvalidRecordingFile("Invalid recording footer")
-                                }
-                                footer = Footer(end, duration, status, frame.readUTF().ifEmpty { null })
-                            }
-                            else -> throw InvalidRecordingFile("Unsupported sensor frame")
-                        }
-                        if (frame.available() != 0) throw InvalidRecordingFile("Unexpected frame data")
+            val valid = RecordingFrames.read(input, allowPartial) { frame ->
+                when (frame) {
+                    is RecordingFrame.Header ->
+                        if (frame != expected) throw InvalidRecordingFile("Recording header does not match metadata")
+                    is RecordingFrame.Packet -> {
+                        lastTime = frame.receivedAtMillis
+                        elapsed = frame.elapsedMillis
                     }
-                } catch (e: InvalidRecordingFile) { throw e
-                } catch (e: Exception) { throw InvalidRecordingFile("Malformed sensor frame: ${e.javaClass.simpleName}") }
-                valid = input.filePointer
+                    is RecordingFrame.Footer -> footer = Footer(frame.end, frame.elapsed, frame.status, frame.error)
+                }
             }
-            if (!header) throw InvalidRecordingFile("Recording header is missing or incomplete")
             if (!allowPartial && footer == null) throw InvalidRecordingFile("Recording file was not safely completed")
             return Inspection(footer, lastTime, elapsed, valid)
         }
@@ -197,7 +143,7 @@ class RecordingFileStore(
     }
 
     companion object {
-        private const val MAX_FRAME_BYTES = 64 * 1024
-        private const val MAX_FILE_BYTES = 50L * 1024 * 1024
+        private const val MAX_FRAME_BYTES = RecordingFrames.MAX_FRAME_BYTES
+        private const val MAX_FILE_BYTES = RecordingFrames.MAX_FILE_BYTES
     }
 }

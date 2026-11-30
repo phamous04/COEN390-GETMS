@@ -2,6 +2,7 @@ package com.example.app
 
 import com.example.app.ble.RepFlags
 import com.example.app.data.SessionMetrics
+import com.example.app.data.SessionRecording
 import com.example.app.data.WeeklyActivity
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionEntity
@@ -173,6 +174,42 @@ class SessionDataTest {
         }
         val parsed = ExerciseJson.sessions(Json.parseToJsonElement(response.toString()), "p1") as RemoteSessions.Ok
         assertEquals(analyses.take(2), parsed.sessions.single().analyses)
+    }
+
+    /** The raw sensor files of a session travel as their ids and come back keyed by session. */
+    @Test
+    fun rawRecordingsJsonRoundTrip() {
+        val id = "6f1c2d3e-0000-4000-8000-000000000001"
+        val files = listOf(
+            SessionRecording("6f1c2d3e-0000-4000-8000-0000000000a1", SetType.REFERENCE, 1, 1_763_287_200_000),
+            SessionRecording("6f1c2d3e-0000-4000-8000-0000000000a2", SetType.EXERCISE, 2, 1_763_287_260_000),
+        )
+        val sent = ExerciseJson.recordingsToJson(files)
+        assertEquals(
+            """[{"recording_id":"6f1c2d3e-0000-4000-8000-0000000000a1","set_type":"reference","set_index":1,"started_at":"2025-11-16T10:00:00Z"},""" +
+                """{"recording_id":"6f1c2d3e-0000-4000-8000-0000000000a2","set_type":"exercise","set_index":2,"started_at":"2025-11-16T10:01:00Z"}]""",
+            sent.toString(),
+        )
+
+        // Shape returned by get_exercise_sessions(): "raw_recordings" next to "reps" and "set_analysis".
+        val linked = session(id, SessionStatus.COMPLETED, LocalDateTime.of(2026, 11, 16, 10, 0))
+        val unlinked = session("6f1c2d3e-0000-4000-8000-000000000002", SessionStatus.COMPLETED, LocalDateTime.of(2026, 11, 17, 10, 0))
+        val response = buildJsonObject {
+            put("result", "ok")
+            put(
+                "sessions",
+                JsonArray(
+                    listOf(
+                        JsonObjectPlus(JsonObjectPlus(ExerciseJson.sessionToJson(linked), "reps", JsonArray(emptyList())), "raw_recordings", sent),
+                        // A session uploaded before recordings were linked, or by a server without the migration.
+                        JsonObjectPlus(ExerciseJson.sessionToJson(unlinked), "reps", JsonArray(emptyList())),
+                    ),
+                ),
+            )
+        }
+        val parsed = ExerciseJson.sessions(Json.parseToJsonElement(response.toString()), "p1") as RemoteSessions.Ok
+        assertEquals(2, parsed.sessions.size)
+        assertEquals(mapOf(id to files), parsed.recordings)
     }
 
     /** A server (or a session) from before the sets migration has no set fields: it is one set. */

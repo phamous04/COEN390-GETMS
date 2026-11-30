@@ -61,7 +61,7 @@ interface ExerciseSessionDao {
     /** Flows left open by an app that was closed are kept as interrupted sessions, never dropped. */
     @Query(
         "UPDATE exercise_sessions SET status = 'interrupted', synced = 0, updatedAtMillis = :now, " +
-            "interruptionReason = 'The app was closed before the session finished.', " +
+            "interruptionReason = '" + InterruptionReason.APP_CLOSED + "', " +
             "endedAtMillis = COALESCE(endedAtMillis, :now) " +
             "WHERE patientId = :patientId AND status = 'in_progress' AND id != :exceptId AND startedAtMillis IS NOT NULL",
     )

@@ -23,6 +23,12 @@ object SessionStatus {
     const val INTERRUPTED = "interrupted"
 }
 
+/** Texts of [ExerciseSessionEntity.interruptionReason] that the patient review puts in its own words. */
+object InterruptionReason {
+    const val DISCONNECTED = "The wearable disconnected during recording."
+    const val APP_CLOSED = "The app was closed before the session finished."
+}
+
 object ExerciseType {
     const val BICEP_CURL = "bicep_curl"
     fun label(type: String) = if (type == BICEP_CURL) "Bicep Curl" else type

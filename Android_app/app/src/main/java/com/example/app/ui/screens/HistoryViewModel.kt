@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.app.RecordingApplication
 import com.example.app.data.ExerciseSessionRepository
+import com.example.app.data.PatientReview
 import com.example.app.data.RestoreState
 import com.example.app.data.SessionSyncStatus
 import com.example.app.data.WeeklyActivity
@@ -20,10 +21,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -104,6 +107,10 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
     /** Safe to call before [bind] (e.g. a detail route restored after process death). */
     fun session(sessionId: String): Flow<SessionWithReps?> =
         sessionOnceBound(patientId) { repo.observeSession(sessionId, it) }
+
+    /** The session the patient's review compares [sessionId] with; null while there is none. */
+    fun previousSession(sessionId: String): Flow<SessionWithReps?> =
+        history.map { PatientReview.previousOf(it.orEmpty(), sessionId) }.distinctUntilChanged()
 
     private companion object {
         const val MIN_REFRESH_MS = 600L

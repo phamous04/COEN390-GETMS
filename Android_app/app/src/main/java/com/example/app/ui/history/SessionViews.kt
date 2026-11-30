@@ -27,17 +27,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.app.ble.DeviceErrorFlags
 import com.example.app.data.DayActivity
 import com.example.app.data.SessionMetrics
 import com.example.app.data.WeeklyActivity
 import com.example.app.data.analysis.RepAnalysis
 import com.example.app.data.analysis.SetAnalysis
+import com.example.app.data.analysis.StabilityScore
+import com.example.app.data.analysis.VelocityMetrics
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseType
 import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SessionWithReps
 import com.example.app.data.local.SetType
+import com.example.app.data.local.toMeasure
 import com.example.app.ui.components.ReBandCard
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.exercise.Arm
@@ -84,7 +86,7 @@ fun statusColor(status: String): Color = when (status) {
 @Composable
 private fun currentLocale(): Locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
 
-private val SessionWithReps.startMillis get() = session.startedAtMillis ?: session.createdAtMillis
+internal val SessionWithReps.startMillis get() = session.startedAtMillis ?: session.createdAtMillis
 
 // --- History list ----------------------------------------------------------------------------
 
@@ -134,7 +136,7 @@ fun SessionListItem(data: SessionWithReps, showSyncState: Boolean = false, onCli
     }
 }
 
-// --- Session details (summary, history detail, clinician view) ---------------------------------
+// --- Session details (the clinician's view; behind "See details" in the patient's review) ------
 
 @Composable
 fun SessionDetailContent(data: SessionWithReps) {
@@ -160,6 +162,7 @@ fun SessionDetailContent(data: SessionWithReps) {
         }
     }
     ComparisonSection(data)
+    SetTableCard(data)
     AnalysisSections(data)
     RepetitionSection(
         "Healthy-arm reference curl",
@@ -262,7 +265,7 @@ fun RepetitionSection(
     reps: List<ExerciseRepEntity>,
     emptyText: String,
     summary: String? = null,
-    /** The set's stored analysis: adds each rep's stability score and mean velocity. */
+    /** The set's stored analysis, when there is one: its per-rep stability score and mean velocity. */
     analysis: SetAnalysis? = null,
 ) {
     ReBandCard {
@@ -285,6 +288,10 @@ fun RepetitionSection(
 @Composable
 private fun RepRow(r: ExerciseRepEntity, analysis: RepAnalysis?) {
     val clean = r.flags and com.example.app.ble.RepFlags.CLEAN != 0
+    // Both come from the Rep Event alone, so they are shown for sessions without a stored analysis too.
+    val measure = remember(r) { r.toMeasure() }
+    val stability = analysis?.stability ?: StabilityScore.ofRep(measure).score
+    val velocity = analysis?.meanVelocityDegPerS ?: VelocityMetrics.ofRep(measure)?.meanDegPerS
     Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Rep ${r.repIndex}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -304,14 +311,12 @@ private fun RepRow(r: ExerciseRepEntity, analysis: RepAnalysis?) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        analysis?.let {
-            Text(
-                "Stability ${it.stability.roundToInt()} of 100 · mean velocity " +
-                    SessionMetrics.format(it.meanVelocityDegPerS, SessionMetrics.MetricUnit.DEGREES_PER_SECOND),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            "Stability ${stability.roundToInt()} of 100 · mean velocity " +
+                SessionMetrics.format(velocity, SessionMetrics.MetricUnit.DEGREES_PER_SECOND),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         SessionMetrics.flagNotes(r.flags).takeIf { it.isNotEmpty() }?.let {
             Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Orange)
         }
@@ -336,8 +341,9 @@ private fun QualitySection(data: SessionWithReps) {
             InfoRow("Reps with late motion samples", "${ex.missingSampleReps}")
             InfoRow("Reps with sensor saturation", "${ex.saturatedReps}")
             s.firmwareVersion?.let { InfoRow("Firmware", "${it shr 8}.${it and 0xFF}") }
-            if (s.deviceErrorFlags and DeviceErrorFlags.ADC_UNCALIBRATED != 0) {
-                Text("The wearable's ADC calibration data is missing, so mV values are approximate.", style = MaterialTheme.typography.bodySmall, color = Orange)
+            InfoRow("Device error flags", if (s.deviceErrorFlags == 0) "None" else "0x%02X".format(s.deviceErrorFlags))
+            SessionMetrics.deviceFlagNotes(s.deviceErrorFlags).takeIf { it.isNotEmpty() }?.let {
+                Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Orange)
             }
             if (data.exerciseReps.size < s.repCount) {
                 Text(

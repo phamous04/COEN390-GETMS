@@ -95,11 +95,47 @@ object StabilityScore {
         return Stability(score, twist, swing, plane, romCv, durationCv, cleanRatio)
     }
 
+    /**
+     * A whole session as one score: the sets' scores ([ofSet]) averaged by their rep count, so it
+     * always lies between them. Null when no set has reps.
+     */
+    fun ofSession(sets: Collection<List<RepMeasure>>): Double? {
+        val scored = sets.mapNotNull { reps -> ofSet(reps)?.let { it.score to reps.size } }
+        if (scored.isEmpty()) return null
+        return scored.sumOf { (score, reps) -> score * reps } / scored.sumOf { it.second }
+    }
+
+    /**
+     * Where a set's score ([ofSet]) lost its points: the parts add up to `100 − score`. Used to
+     * name the one thing that cost the most.
+     */
+    fun pointsLost(set: Stability): StabilityLoss {
+        val consistency = ((set.romCv ?: 0.0) / CV_LIMIT).coerceAtMost(1.0) + ((set.durationCv ?: 0.0) / CV_LIMIT).coerceAtMost(1.0)
+        return StabilityLoss(
+            twist = 100.0 * FORM_WEIGHT * TWIST_WEIGHT * set.twistPenalty,
+            swing = 100.0 * FORM_WEIGHT * SWING_WEIGHT * set.swingPenalty,
+            plane = 100.0 * FORM_WEIGHT * PLANE_WEIGHT * set.planePenalty,
+            consistency = 100.0 * CONSISTENCY_WEIGHT * consistency / 2.0,
+            clean = 100.0 * CLEAN_WEIGHT * (1.0 - (set.cleanRatio ?: 1.0)),
+        )
+    }
+
     private fun penalty(deg: Int, limitDeg: Double): Double = (deg / limitDeg).coerceIn(0.0, 1.0)
 
     private fun form(twist: Double, swing: Double, plane: Double): Double =
         1.0 - (TWIST_WEIGHT * twist + SWING_WEIGHT * swing + PLANE_WEIGHT * plane)
 }
+
+/** Points (of 100) each part of a set's stability score cost ([StabilityScore.pointsLost]). */
+data class StabilityLoss(
+    val twist: Double,
+    val swing: Double,
+    val plane: Double,
+    /** Uneven range of motion and duration from rep to rep. */
+    val consistency: Double,
+    /** Reps that did not pass the firmware's form check. */
+    val clean: Double,
+)
 
 /** [meanDegPerS] is the mean angular velocity of the elbow, [tempoS] the time one rep takes. */
 data class Velocity(val meanDegPerS: Double, val tempoS: Double)
@@ -146,10 +182,14 @@ data class FatigueHint(val rom: Change, val durationS: Change, val activation: C
      */
     val signs: List<String>
         get() = buildList {
-            if ((rom.percent ?: 0.0) <= -Fatigue.THRESHOLD_PERCENT) add("smaller range of motion")
-            if ((durationS.percent ?: 0.0) >= Fatigue.THRESHOLD_PERCENT) add("slower reps")
-            if ((activation.percent ?: 0.0) >= Fatigue.THRESHOLD_PERCENT) add("more muscle activation")
+            if (smallerRange) add("smaller range of motion")
+            if (slowerReps) add("slower reps")
+            if (moreActivation) add("more muscle activation")
         }
+
+    val smallerRange: Boolean get() = (rom.percent ?: 0.0) <= -Fatigue.THRESHOLD_PERCENT
+    val slowerReps: Boolean get() = (durationS.percent ?: 0.0) >= Fatigue.THRESHOLD_PERCENT
+    val moreActivation: Boolean get() = (activation.percent ?: 0.0) >= Fatigue.THRESHOLD_PERCENT
 }
 
 object Fatigue {
