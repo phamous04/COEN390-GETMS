@@ -29,8 +29,8 @@ internal fun ReviewPreview(session: SessionWithReps, previous: SessionWithReps? 
 @Preview(name = "Review – No reps counted", heightDp = 900)
 @Composable fun ReviewNoReps() = ReviewPreview(emptySession())
 
-@Preview(name = "Review – What \"See details\" opens, top", heightDp = 2000)
-@Composable fun ReviewDetails() = Screen { PairingPage("Session Summary", onBack = {}) { SessionDetailContent(sampleSession(0)) } }
+@Preview(name = "Review – The clinician's details of the same session, top", heightDp = 2000)
+@Composable fun ReviewDetails() = Screen { PairingPage("Session details", onBack = {}) { SessionDetailContent(sampleSession(0)) } }
 
 @Preview(name = "Review – Session not found", heightDp = 800)
 @Composable fun ReviewNotFound() = Screen { PatientSessionReviewScreen(remember { flowOf(null) }, remember { flowOf(null) }, onBack = {}) }

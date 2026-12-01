@@ -3,21 +3,24 @@ package com.example.app.ui.exercise
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -32,28 +35,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.app.ble.DeviceState
-import com.example.app.ble.RepEvent
 import com.example.app.data.SessionMetrics
-import com.example.app.data.SessionMetrics.MetricUnit
 import com.example.app.data.local.SessionWithReps
 import com.example.app.ui.components.PrimaryButton
-import com.example.app.ui.components.ReBandCard
+import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.history.PatientSessionReview
-import com.example.app.ui.history.SetAnalysisCard
 import com.example.app.ui.pairing.ConfirmDialog
 import com.example.app.ui.pairing.LoadingBlock
 import com.example.app.ui.pairing.MessageBanner
 import com.example.app.ui.pairing.OutlineAction
 import com.example.app.ui.pairing.PairingPage
+import com.example.app.ui.theme.Orange
 import com.example.app.ui.theme.Teal
+import com.example.app.ui.theme.TealDark
+import com.example.app.ui.theme.TealLight
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /**
- * Bicep Curl session: setup → placement guide → healthy-arm calibration → curl tutorial → reference curl → switch arm →
- * exercising-arm calibration → set 1 → rest → set 2 → summary. One route; the ViewModel owns the step.
+ * Bicep Curl session: setup → placement guide → exercising-arm calibration → set 1 → rest → set 2 → summary.
+ * Only a patient without a saved healthy-arm reference first gets: placement guide → healthy-arm calibration →
+ * curl tutorial → reference curl → save. One route; the ViewModel owns the step.
  */
 @Composable
 fun ExerciseFlowScreen(
@@ -90,9 +97,11 @@ fun ExerciseFlowScreen(
             BackAction.PREVIOUS_GUIDE_PAGE -> scope.launch { guidePager.animateScrollToPage(guidePager.currentPage - 1) }
             BackAction.BACK_TO_SETUP -> viewModel.backToSetup()
             BackAction.EXIT -> { viewModel.cancelFlow(); onExit() }
-            BackAction.CONFIRM_LEAVE ->
-                if (state.betweenSets) confirmEnd = true // a set is already recorded: end and save, never discard
-                else confirmLeave = true
+            BackAction.CONFIRM_LEAVE -> when {
+                state.betweenSets -> confirmEnd = true // a set is already recorded: end and save, never discard
+                state.step == FlowStep.SWITCH_ARM && state.referenceReused -> viewModel.backToSetup() // nothing to lose yet
+                else -> confirmLeave = true
+            }
         }
     }
     BackHandler(enabled = state.step != FlowStep.SUMMARY) { leave() }
@@ -101,6 +110,7 @@ fun ExerciseFlowScreen(
     val actions = remember(viewModel) {
         ExerciseActions(
             selectExercisingArm = viewModel::selectExercisingArm,
+            retryHealthyArm = viewModel::loadHealthyArm,
             confirmSetup = viewModel::confirmSetup,
             confirmPlacement = viewModel::confirmPlacement,
             confirmTutorial = viewModel::confirmTutorial,
@@ -135,6 +145,7 @@ fun ExerciseFlowScreen(
         LeaveSessionDialog(
             onLeave = { confirmLeave = false; viewModel.cancelFlow(); onExit() },
             onDismiss = { confirmLeave = false },
+            healthyArmSaved = state.healthyArm is HealthyArmState.Saved,
         )
     }
     if (state.confirmNextSet) {
@@ -149,10 +160,11 @@ fun ExerciseFlowScreen(
 }
 
 @Composable
-internal fun LeaveSessionDialog(onLeave: () -> Unit, onDismiss: () -> Unit) {
+internal fun LeaveSessionDialog(onLeave: () -> Unit, onDismiss: () -> Unit, healthyArmSaved: Boolean = false) {
     ConfirmDialog(
         title = "Leave this session?",
-        text = "The reference and calibration done so far will be discarded. Nothing has been recorded on your exercising arm yet.",
+        text = if (healthyArmSaved) "Your healthy arm stays saved. You will start this session again next time."
+        else "Your healthy arm is not saved yet. You will need to measure it again.",
         confirmLabel = "Leave",
         destructive = true,
         onConfirm = onLeave,
@@ -165,8 +177,7 @@ internal fun LeaveSessionDialog(onLeave: () -> Unit, onDismiss: () -> Unit) {
 internal fun SetStoppedEarlyDialog(state: ExerciseUiState, onContinue: () -> Unit, onEndSession: () -> Unit) {
     ConfirmDialog(
         title = "Set ${state.currentSet - 1} stopped early",
-        text = "You did ${state.repCount} of ${state.targetReps} reps, and they are saved. " +
-            "Continue to set ${state.currentSet} after a short rest, or end the session here?",
+        text = "Your ${state.repCount} of ${state.targetReps} reps are saved. Rest and do set ${state.currentSet}, or stop here?",
         confirmLabel = "Continue to set ${state.currentSet}",
         destructive = false,
         onConfirm = onContinue,
@@ -180,7 +191,7 @@ internal fun SetStoppedEarlyDialog(state: ExerciseUiState, onContinue: () -> Uni
 internal fun EndSessionDialog(state: ExerciseUiState, onEnd: () -> Unit, onDismiss: () -> Unit) {
     ConfirmDialog(
         title = "End this session?",
-        text = "Your reps so far are saved. The session will end without set ${state.currentSet}.",
+        text = "Your reps are saved.",
         confirmLabel = "End session",
         destructive = true,
         onConfirm = onEnd,
@@ -195,6 +206,7 @@ internal fun EndSessionDialog(state: ExerciseUiState, onEnd: () -> Unit, onDismi
  */
 class ExerciseActions(
     val selectExercisingArm: (Arm) -> Unit = {},
+    val retryHealthyArm: () -> Unit = {},
     val confirmSetup: () -> Unit = {},
     val confirmPlacement: () -> Unit = {},
     val confirmTutorial: () -> Unit = {},
@@ -228,17 +240,17 @@ internal fun ExerciseFlowContent(
         FlowStep.SETUP -> "Bicep Curl"
         FlowStep.PLACEMENT -> "Put On Your ReBand"
         FlowStep.TUTORIAL -> "How to Curl"
-        FlowStep.REFERENCE_CALIBRATION, FlowStep.REFERENCE_RECORD, FlowStep.REFERENCE_REVIEW -> "Healthy Arm Reference"
-        FlowStep.SWITCH_ARM -> "Switch Arms"
-        FlowStep.EXERCISE_CALIBRATION -> "Prepare Exercising Arm"
-        FlowStep.READY -> "Ready to Start"
-        FlowStep.RECORDING, FlowStep.FINISHING -> "Bicep Curl"
-        FlowStep.REST_BETWEEN_SETS -> "Rest"
+        FlowStep.REFERENCE_CALIBRATION, FlowStep.REFERENCE_RECORD, FlowStep.REFERENCE_REVIEW -> "Healthy Arm"
+        FlowStep.SWITCH_ARM -> if (state.referenceReused) "Put On Your ReBand" else "Switch Arms"
+        FlowStep.EXERCISE_CALIBRATION -> "Get Ready"
+        FlowStep.READY -> "Ready"
+        FlowStep.RECORDING, FlowStep.FINISHING, FlowStep.REST_BETWEEN_SETS -> "Bicep Curl"
         FlowStep.SUMMARY -> "Session Summary"
     }
 
     PairingPage(title, onBack = onBack) {
-        if (state.step != FlowStep.SUMMARY) DeviceConnectionCard(state)
+        // Only a problem is worth the space: nothing is shown while the wearable works.
+        if (state.step != FlowStep.SUMMARY && state.wearableNeedsAttention) DeviceConnectionCard(state)
         if (!state.connected && state.step != FlowStep.SUMMARY && state.step != FlowStep.RECORDING && state.step != FlowStep.FINISHING) {
             OutlineAction("Connect wearable", Teal, onConnectWearable, Modifier.fillMaxWidth())
         }
@@ -251,19 +263,14 @@ internal fun ExerciseFlowContent(
             FlowStep.TUTORIAL -> TutorialStep(state, actions)
             FlowStep.REFERENCE_CALIBRATION -> CalibrationStep(
                 state, actions,
-                intro = "Put the ReBand on your healthy ${state.referenceArm?.label?.lowercase()}.",
+                intro = "Healthy ${state.referenceArm?.label?.lowercase()}",
             )
             FlowStep.REFERENCE_RECORD -> ReferenceRecordStep(state, actions)
             FlowStep.REFERENCE_REVIEW -> ReferenceReviewStep(state, actions)
             FlowStep.SWITCH_ARM -> SwitchArmStep(state, actions, guidePager)
             FlowStep.EXERCISE_CALIBRATION -> CalibrationStep(
                 state, actions,
-                intro = if (state.currentSet > 1) {
-                    "Calibrate your exercising ${state.exercisingArm?.label?.lowercase()} again, " +
-                        "then continue with set ${state.currentSet}. Your earlier reps are saved."
-                } else {
-                    "Now calibrate your exercising ${state.exercisingArm?.label?.lowercase()}."
-                },
+                intro = "Exercising ${state.exercisingArm?.label?.lowercase()}",
             )
             FlowStep.READY -> ReadyStep(state, actions)
             FlowStep.RECORDING, FlowStep.FINISHING -> RecordingStep(state, actions, onConnectWearable)
@@ -278,245 +285,245 @@ private fun Waiting(state: ExerciseUiState) {
     state.waiting?.let { LoadingBlock(it) }
 }
 
+/** The one thing to do on a step, with at most a short line under it. */
 @Composable
-private fun Instruction(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyLarge)
+private fun Instruction(title: String, text: String? = null) {
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+        text?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
 }
 
 @Composable
 private fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun CenteredCurl(arm: Arm?, frame: Dp) {
+    arm ?: return
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CurlAnimation(arm, frame = frame) }
 }
 
 @Composable
 private fun SetupStep(state: ExerciseUiState, actions: ExerciseActions) {
-    Text(exerciseSummary(INTRO_SETS, INTRO_REPS_PER_SET, INTRO_MINUTES), style = MaterialTheme.typography.titleLarge)
-    Instruction("One reference curl with your healthy arm, then $SETS_PLANNED sets with the other arm, with a short rest in between.")
-    MeasuredCards()
-    Text("Which arm are you exercising?", style = MaterialTheme.typography.titleMedium)
-    Arm.entries.forEach { arm ->
-        val selected = state.exercisingArm == arm
-        OutlinedCard(
-            modifier = Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton) { actions.selectExercisingArm(arm) },
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Teal else MaterialTheme.colorScheme.outline),
-        ) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = selected, onClick = null)
-                Column(Modifier.padding(start = 8.dp)) {
-                    Text(arm.label, style = MaterialTheme.typography.titleMedium)
-                    Text("Reference: ${arm.other.label.lowercase()}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+    when (val healthy = state.healthyArm) {
+        HealthyArmState.Loading -> {
+            LoadingBlock("Getting your exercise ready…")
+            return
+        }
+        // Not the same as "no reference": the patient retries instead of calibrating again.
+        is HealthyArmState.Failed -> {
+            MessageBanner("Couldn't load your healthy arm. ${healthy.message}", isError = true)
+            PrimaryButton("Try again", onClick = actions.retryHealthyArm)
+            return
+        }
+        is HealthyArmState.Saved -> {
+            CenteredCurl(state.exercisingArm, frame = 200.dp)
+            Instruction("Exercise your ${healthy.arm.other.label.lowercase()}", exerciseSummary(INTRO_SETS, INTRO_REPS_PER_SET, INTRO_MINUTES))
+        }
+        HealthyArmState.Missing -> {
+            Instruction("Which arm are you exercising?")
+            Arm.entries.forEach { arm -> ArmOption(arm, selected = state.exercisingArm == arm) { actions.selectExercisingArm(arm) } }
+            Hint("First, we measure your other arm. You only do this once.")
         }
     }
     PrimaryButton(
-        "Continue",
+        if (state.healthyArm is HealthyArmState.Saved) "Start" else "Continue",
         onClick = actions.confirmSetup,
         enabled = state.exercisingArm != null && state.connected && state.supportsExercise,
+        height = 64.dp,
     )
 }
 
 @Composable
+private fun ArmOption(arm: Arm, selected: Boolean, onSelect: () -> Unit) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onSelect),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.outlinedCardColors(containerColor = if (selected) TealLight else MaterialTheme.colorScheme.surface),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Teal else MaterialTheme.colorScheme.outline),
+    ) {
+        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = selected, onClick = null)
+            Text(
+                arm.label,
+                style = MaterialTheme.typography.titleLarge,
+                color = if (selected) TealDark else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun CalibrationStep(state: ExerciseUiState, actions: ExerciseActions, intro: String) {
-    Instruction(intro)
+    Text(
+        intro,
+        style = MaterialTheme.typography.titleLarge,
+        color = Teal,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
     CalibrationProgressCard(state.calibration)
-    Waiting(state)
-    val step = state.calibration.nextStep
+    if (state.waiting != null) {
+        Waiting(state)
+        return
+    }
     PrimaryButton(
-        when (step) {
-            1 -> "I'm relaxed — capture"
-            2 -> "I'm holding the curl — capture"
-            else -> "I'm squeezing — capture"
+        when (state.calibration.nextStep) {
+            1 -> "I'm relaxed"
+            2 -> "I'm holding"
+            else -> "I'm squeezing"
         },
         onClick = actions.captureCalibrationStep,
-        enabled = state.connected && state.waiting == null && !state.calibration.complete,
-        loading = state.waiting != null,
+        enabled = state.connected && !state.calibration.complete,
+        height = 64.dp,
     )
-    if (step > 1 && state.waiting == null) {
-        OutlineAction("Restart calibration", Teal, actions.restartCalibration, Modifier.fillMaxWidth())
+    Hint("Then hold still for 3 seconds.")
+    if (state.calibration.nextStep > 1) {
+        OutlineAction("Start over", Teal, actions.restartCalibration, Modifier.fillMaxWidth())
     }
-    Hint("Each capture takes about 3 seconds. Stay still until it finishes.")
 }
 
 @Composable
 private fun ReferenceRecordStep(state: ExerciseUiState, actions: ExerciseActions) {
     val recording = state.deviceState == DeviceState.RECORDING
+    CenteredCurl(state.referenceArm, frame = 200.dp)
     Instruction(
-        "Do one slow curl with your healthy ${state.referenceArm?.label?.lowercase()}: start straight, curl all the way up, " +
-            "then lower fully. Keep your elbow at your side.",
+        if (recording) "Curl now" else "Do one slow curl",
+        "Go all the way up, then all the way down. Keep your elbow at your side.",
     )
-    if (recording) {
-        Text("Recording… do your curl now.", style = MaterialTheme.typography.titleMedium, color = Teal)
-    }
     Waiting(state)
     if (!recording) {
-        PrimaryButton("Record reference curl", onClick = actions.startReferenceCurl, enabled = state.connected && state.waiting == null)
+        PrimaryButton("Record", onClick = actions.startReferenceCurl, enabled = state.connected && state.waiting == null, height = 64.dp)
         OutlineAction("Calibrate again", Teal, actions.restartCalibration, Modifier.fillMaxWidth())
     } else {
-        OutlineAction("Cancel recording", MaterialTheme.colorScheme.error, actions.stopReferenceCurl, Modifier.fillMaxWidth(), enabled = state.waiting == null)
+        OutlineAction("Cancel", MaterialTheme.colorScheme.error, actions.stopReferenceCurl, Modifier.fillMaxWidth(), enabled = state.waiting == null)
     }
 }
 
+/** Keep the curl or do it again. Its measurements are saved with the session, for the clinician. */
 @Composable
 private fun ReferenceReviewStep(state: ExerciseUiState, actions: ExerciseActions) {
     val rep = state.referenceRep ?: return
     val warnings = SessionMetrics.flagNotes(rep.flags)
-    ReferenceMeasurements(rep, state.referenceCalibration)
-    val reference = state.referenceAnalysis
-    val arms = state.exercisingArm
-    if (reference?.activation != null && arms != null) {
-        SetAnalysisCard("Healthy-arm muscle activation", arms.db, arms.other.db, set = null, reference = reference)
+    Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
+        Icon(
+            if (warnings.isEmpty()) ReBandIcons.CheckCircle else ReBandIcons.Info,
+            contentDescription = null,
+            tint = if (warnings.isEmpty()) Teal else Orange,
+            modifier = Modifier.size(96.dp),
+        )
     }
-    if (warnings.isNotEmpty()) {
-        MessageBanner("Flagged: ${warnings.joinToString(", ")}. Consider recording it again.", isError = true)
+    if (warnings.isEmpty()) {
+        Instruction("Curl recorded", "This is your healthy arm. You only do this once.")
+    } else {
+        Instruction("Try that again", warnings.joinToString(". ") + ".")
     }
-    Waiting(state)
-    PrimaryButton("Save and continue", onClick = actions.acceptReference, enabled = state.waiting == null)
-    OutlineAction("Record again", Teal, actions.startReferenceCurl, Modifier.fillMaxWidth(), enabled = state.connected && state.waiting == null)
-}
-
-/** Key results first; the detailed numbers stay one tap away. */
-@Composable
-private fun ReferenceMeasurements(rep: RepEvent, cal: CalibrationValues?) {
-    var showAll by rememberSaveable { mutableStateOf(false) }
-    ReBandCard {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Reference curl captured", style = MaterialTheme.typography.titleMedium)
-            Metric("Range of motion", SessionMetrics.format(rep.romX10 / 10.0, MetricUnit.DEGREES))
-            Metric("Duration", SessionMetrics.format(rep.durationMs / 1000.0, MetricUnit.SECONDS))
-            Metric("Form check", if (rep.isClean) "Clean" else "Flagged")
-            if (showAll) {
-                Metric("Peak muscle activation", SessionMetrics.format(rep.peakActivationX10 / 10.0, MetricUnit.PERCENT_MVC))
-                Metric("Mean muscle activation", SessionMetrics.format(rep.meanActivationX10 / 10.0, MetricUnit.PERCENT_MVC))
-                Metric("Twist / swing / out of plane", "${rep.twistDeg}° / ${rep.swingDeg}° / ${rep.planeDeg}°")
-                cal?.let {
-                    Metric("Calibrated range of motion", SessionMetrics.format(it.romRefX10 / 10.0, MetricUnit.DEGREES))
-                    Metric("Max squeeze / resting signal", "${it.mvcMv} mV / ${it.baselineMv} mV")
-                }
-            }
-            TextButton(onClick = { showAll = !showAll }, contentPadding = PaddingValues(0.dp)) {
-                Text(if (showAll) "Show less" else "Show all measurements", color = Teal)
-            }
-        }
+    if (state.waiting != null) {
+        Waiting(state)
+        return
     }
-}
-
-@Composable
-private fun Metric(label: String, value: String) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        Text(value, style = MaterialTheme.typography.bodyMedium)
+    if (warnings.isEmpty()) {
+        PrimaryButton("Save and continue", onClick = actions.acceptReference, height = 64.dp)
+        OutlineAction("Record again", Teal, actions.startReferenceCurl, Modifier.fillMaxWidth(), enabled = state.connected)
+    } else {
+        PrimaryButton("Record again", onClick = actions.startReferenceCurl, enabled = state.connected, height = 64.dp)
+        OutlineAction("Save anyway", Teal, actions.acceptReference, Modifier.fillMaxWidth())
     }
 }
 
 @Composable
 private fun SwitchArmStep(state: ExerciseUiState, actions: ExerciseActions, pager: PagerState) {
     val arm = placementArm(state.step, state.exercisingArm) ?: return
-    MessageBanner("Reference saved.", isError = false)
-    Instruction("Move the ReBand to your ${arm.label.lowercase()}, worn the same way. You'll calibrate this arm next.")
+    Instruction(if (state.referenceReused) "Wear it on your ${arm.label.lowercase()}" else "Move it to your ${arm.label.lowercase()}")
     PlacementGuide(arm, pager, onDone = actions.confirmArmSwitched)
 }
 
 @Composable
 private fun ReadyStep(state: ExerciseUiState, actions: ExerciseActions) {
     SetLabel(state.currentSet, state.setsPlanned)
-    Instruction("Curl at a steady pace with full range. Press Stop when you're done.")
-    if (state.targetReps > 0) Hint("The set ends automatically after ${state.targetReps} reps.")
-    state.exercisingArm?.let { arm ->
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            CurlAnimation(arm, frame = 96.dp)
-        }
-    }
-    Waiting(state)
+    CenteredCurl(state.exercisingArm, frame = 200.dp)
+    Instruction("Curl slowly, all the way up and down")
     PrimaryButton("Start", onClick = actions.startRecording, enabled = state.canStartRecording, loading = state.waiting != null, height = 64.dp)
     if (!state.canStartRecording && state.waiting == null) {
         Hint(
             when {
-                !state.connected -> "Reconnect the wearable to start."
-                state.deviceState != DeviceState.READY -> "The wearable isn't ready. Calibrate again."
-                else -> "Waiting for the wearable…"
+                !state.connected -> "Connect your ReBand to start."
+                state.deviceState != DeviceState.READY -> "Your ReBand isn't ready. Calibrate again."
+                else -> "Waiting for your ReBand…"
             },
         )
     }
     OutlineAction("Calibrate again", Teal, actions.restartCalibration, Modifier.fillMaxWidth(), enabled = state.waiting == null)
 }
 
+/** During a set: the rep to do now, one after the other. */
 @Composable
 private fun RecordingStep(state: ExerciseUiState, actions: ExerciseActions, onConnectWearable: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        SetLabel(state.currentSet, state.setsPlanned)
-        RepetitionCounter(state.repCount, state.targetReps)
-        ExerciseTimer(state.elapsedMs)
-    }
     if (state.step == FlowStep.FINISHING) {
-        LoadingBlock(state.waiting ?: "Saving session…")
+        LoadingBlock(state.waiting ?: "Saving…")
         return
     }
     if (state.connectionLostWhileRecording) {
+        SetLabel(state.currentSet, state.setsPlanned)
         MessageBanner(
-            "Connection lost. The wearable keeps recording; reconnect to recover your reps. " +
-                "If you end now, reps after the disconnect are not saved.",
+            "Connection lost. Your ReBand is still recording: reconnect to keep your reps. " +
+                "If you end now, reps done since then are not saved.",
             isError = true,
         )
-        PrimaryButton("Reconnect wearable", onClick = onConnectWearable)
-        OutlineAction("End session now", MaterialTheme.colorScheme.error, actions.endInterruptedSession, Modifier.fillMaxWidth())
-    } else {
+        PrimaryButton("Reconnect", onClick = onConnectWearable, height = 64.dp)
+        OutlineAction("End session", MaterialTheme.colorScheme.error, actions.endInterruptedSession, Modifier.fillMaxWidth())
+        return
+    }
+    SetLabel(state.currentSet, state.setsPlanned)
+    RepetitionCounter(state.repCount, state.targetReps)
+    Instruction("Curl your arm")
+    FormTip(state.lastRepFlags)
+    if (state.waiting != null) {
         Waiting(state)
-        PrimaryButton("Stop", onClick = actions.stopRecording, enabled = state.connected && state.waiting == null, height = 64.dp)
+    } else {
+        OutlineAction("Stop", MaterialTheme.colorScheme.error, actions.stopRecording, Modifier.fillMaxWidth(), enabled = state.connected)
     }
 }
 
-/** Between two sets: what was just done, the countdown, and what comes next. */
+/** Between two sets. "Start" only shows when the next set could not start by itself. */
 @Composable
 private fun RestStep(state: ExerciseUiState, actions: ExerciseActions, onEndSession: () -> Unit) {
-    val resting = state.restSecondsLeft > 0
-    ReBandCard {
-        Column(Modifier.padding(vertical = 24.dp, horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                "Set ${state.currentSet - 1} done · ${state.repCount} ${if (state.repCount == 1) "rep" else "reps"}",
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            RestCountdown(state.restSecondsLeft)
-            Text(
-                "Next: Set ${state.currentSet}" + if (state.targetReps > 0) " · ${state.targetReps} reps" else "",
-                style = MaterialTheme.typography.titleMedium,
-            )
+    if (state.restSecondsLeft > 0) {
+        RestCountdown(state.restSecondsLeft, state.currentSet)
+    } else {
+        SetLabel(state.currentSet, state.setsPlanned)
+        Instruction("Ready for set ${state.currentSet}?")
+        if (state.waiting != null) {
+            Waiting(state)
+            return
         }
+        PrimaryButton("Start", onClick = actions.startNextSet, enabled = state.connected && !state.confirmNextSet, height = 64.dp)
     }
-    Waiting(state)
-    PrimaryButton(
-        if (resting) "Skip rest" else "Start set ${state.currentSet}",
-        onClick = actions.startNextSet,
-        enabled = state.connected && state.waiting == null && !state.confirmNextSet,
-        loading = state.waiting != null,
-        height = 64.dp,
-    )
-    Text(
-        when {
-            !state.connected -> "Reconnect the wearable to start set ${state.currentSet}."
-            resting -> "Set ${state.currentSet} starts by itself when the rest is over. Keep the wearable on."
-            else -> "Start set ${state.currentSet} when you're ready."
-        },
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    OutlineAction("End session", MaterialTheme.colorScheme.error, onEndSession, Modifier.fillMaxWidth(), enabled = state.waiting == null)
-    // The set that just ended against the healthy arm, to read during the rest.
-    val arm = state.exercisingArm
-    val analysis = state.setAnalysis
-    if (arm != null && analysis != null) {
-        SetAnalysisCard(
-            "Set ${state.currentSet - 1} against your healthy arm",
-            arm.db,
-            arm.other.db,
-            set = analysis,
-            reference = state.referenceAnalysis,
-        )
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        TextButton(onClick = onEndSession, modifier = Modifier.height(48.dp)) {
+            Text("End session", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+        }
     }
 }
 

@@ -1,17 +1,16 @@
 package com.example.app.ui.screens
 
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,9 +18,12 @@ import androidx.compose.ui.unit.dp
 import com.example.app.ui.components.IconBadge
 import com.example.app.ui.components.PrimaryButton
 import com.example.app.ui.components.ReBandCard
-import com.example.app.ui.pairing.OutlineAction
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.components.ScreenTitle
+import com.example.app.ui.exercise.INTRO_MINUTES
+import com.example.app.ui.exercise.INTRO_REPS_PER_SET
+import com.example.app.ui.exercise.INTRO_SETS
+import com.example.app.ui.exercise.exerciseSummary
 import com.example.app.ui.theme.Teal
 
 @Composable
@@ -46,15 +48,16 @@ fun ExercisesScreen(canStart: Boolean, onStartBicepCurl: () -> Unit, onConnectWe
                     Column(Modifier.padding(start = 14.dp)) {
                         Text("Bicep Curl", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Reference curl, calibration, then your set.",
+                            exerciseSummary(INTRO_SETS, INTRO_REPS_PER_SET, INTRO_MINUTES).substringAfter(" · "),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                PrimaryButton("Start Bicep Curl", onClick = onStartBicepCurl, enabled = canStart)
-                if (!canStart) {
-                    OutlineAction("Connect Wearable", Teal, onConnectWearable, Modifier.fillMaxWidth())
+                if (canStart) {
+                    PrimaryButton("Start", onClick = onStartBicepCurl, height = 64.dp)
+                } else {
+                    PrimaryButton("Connect ReBand", onClick = onConnectWearable, height = 64.dp)
                 }
             }
         }

@@ -1,24 +1,17 @@
 package com.example.app.ui.history
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
-import com.example.app.data.RestoreState
-import com.example.app.data.local.RecordingEntity
-import com.example.app.data.local.UploadStatus
-import com.example.app.ui.components.ReBandCard
-import java.text.DateFormat
-import java.util.Date
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import com.example.app.data.RestoreState
+import com.example.app.data.local.RecordingEntity
 import com.example.app.data.local.SessionWithReps
+import com.example.app.data.local.UploadStatus
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.pairing.EmptyState
 import com.example.app.ui.pairing.LoadingBlock
@@ -35,18 +28,24 @@ fun SessionHistoryList(
     emptyTitle: String,
     emptyMessage: String,
     emptyAction: (@Composable () -> Unit)? = null,
-    showSyncState: Boolean = false,
+    /** The patient's own list: simpler rows. */
+    forPatient: Boolean = false,
 ) {
     when {
         sessions == null -> LoadingBlock("Loading sessions…")
         sessions.isEmpty() -> EmptyState(ReBandIcons.History, emptyTitle, emptyMessage, emptyAction)
         else -> {
-            Text(
-                "${sessions.size} saved " + if (sessions.size == 1) "session" else "sessions",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            sessions.forEach { s -> SessionListItem(s, showSyncState) { onOpenSession(s.session.id) } }
+            if (!forPatient) {
+                Text(
+                    "${sessions.size} saved " + if (sessions.size == 1) "session" else "sessions",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            sessions.forEach { s ->
+                val open = { onOpenSession(s.session.id) }
+                if (forPatient) PatientSessionListItem(s, open) else SessionListItem(s, open)
+            }
         }
     }
 }
@@ -79,7 +78,7 @@ fun PatientHistoryScreen(
                 emptyTitle = "No sessions yet",
                 emptyMessage = "Your finished sessions will appear here.",
                 emptyAction = { OutlineAction("Start Exercise", Teal, onStartExercise) },
-                showSyncState = true,
+                forPatient = true,
             )
             if (!history.isNullOrEmpty() && restore is RestoreState.Loading) {
                 Text(
@@ -88,40 +87,13 @@ fun PatientHistoryScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (recordings.isNotEmpty()) {
-                Text("Sensor recordings", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                recordings.forEach { SensorRecordingCard(it) }
-            }
-            // Unlike sessions, raw recordings have no server list to restore from (see OFFLINE_RECORDINGS.md).
-            Text(
-                "Raw sensor recordings are listed only on the phone that recorded them. Recordings already " +
-                    "uploaded stay stored with your account, but are not listed again after the app is reinstalled.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-/** One offline sensor recording (RecordingRepository) with its recording and upload state. */
-@Composable
-fun SensorRecordingCard(recording: RecordingEntity) {
-    ReBandCard {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("${recording.exercise} • ${recording.arm} arm", style = MaterialTheme.typography.titleMedium)
-            Text(DateFormat.getDateTimeInstance().format(Date(recording.startedAtMillis)), style = MaterialTheme.typography.bodyMedium)
-            val uploadLabel = when (recording.uploadStatus) {
-                UploadStatus.PENDING -> "Waiting to upload"
-                UploadStatus.UPLOADING -> "Uploading"
-                UploadStatus.UPLOADED -> "Uploaded"
-                UploadStatus.FAILED -> "Upload failed"
-            }
-            val status = recording.recordingStatus.name.lowercase().replaceFirstChar { it.uppercase() }
-            Text("${recording.elapsedDurationMillis / 1000}s • $status • $uploadLabel", style = MaterialTheme.typography.bodyMedium)
-            if (recording.retryCount > 0) Text("Upload attempts: ${recording.retryCount}", style = MaterialTheme.typography.bodySmall)
-            recording.recordingError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            recording.lastUploadError?.takeIf { it != recording.recordingError }?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            // The recordings themselves are for the clinician; the patient only needs to know they are not sent yet.
+            if (recordings.any { it.localFilePath != null && it.uploadStatus != UploadStatus.UPLOADED }) {
+                Text(
+                    "Some exercise data is still waiting to upload. Keep the app installed.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

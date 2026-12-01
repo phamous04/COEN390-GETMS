@@ -117,7 +117,7 @@ fun IconBadge(icon: ImageVector, size: Dp = 48.dp) {
 fun WearableStatusCard(
     state: WearableUiState,
     modifier: Modifier = Modifier,
-    // simple = true (Home screen): "Status: …" title, "Ready" when connected, no "Connect your…" hint.
+    // simple = true (patient screens): "ReBand connected" and problems only, no device name or firmware state.
     simple: Boolean = false,
     actions: @Composable () -> Unit = {},
 ) {
@@ -132,10 +132,13 @@ fun WearableStatusCard(
     }
     val title = when {
         !simple -> "Wearable: $fullTitle"
-        state.status == WearableStatus.Connected -> "Status: Ready"
-        else -> "Status: $fullTitle"
+        state.status == WearableStatus.Connected -> "ReBand connected"
+        state.status == WearableStatus.NotConnected -> "ReBand not connected"
+        else -> fullTitle
     }
-    val subtitle = if (simple && state.status == WearableStatus.NotConnected) null else fullSubtitle
+    val subtitle = fullSubtitle.takeUnless {
+        simple && (state.status == WearableStatus.NotConnected || state.status == WearableStatus.Connected)
+    }
     val accent = when (state.status) {
         WearableStatus.Connected -> Teal
         WearableStatus.Connecting, WearableStatus.Scanning -> Orange
@@ -165,15 +168,21 @@ fun WearableStatusCard(
                     Box(Modifier.size(12.dp).clip(CircleShape).background(accent))
                 }
             }
-            state.deviceStatus?.let { DeviceStatusLine(it) }
+            state.deviceStatus
+                ?.takeIf { !simple || it.hasError || it.imuMissing }
+                ?.let { DeviceStatusLine(it, problemsOnly = simple) }
             actions()
         }
     }
 }
 
+private val DeviceStatus.hasError get() = deviceState == com.example.app.ble.DeviceState.ERROR && errorCode != 0
+private val DeviceStatus.imuMissing
+    get() = flags and (com.example.app.ble.DeviceErrorFlags.IMU1_MISSING or com.example.app.ble.DeviceErrorFlags.IMU2_MISSING) != 0
+
 /** Firmware-reported state, shown separately from the BLE link (getms_ble_spec.h Status). */
 @Composable
-private fun DeviceStatusLine(status: DeviceStatus) {
+private fun DeviceStatusLine(status: DeviceStatus, problemsOnly: Boolean) {
     val state = when (status.deviceState) {
         com.example.app.ble.DeviceState.IDLE -> "Idle"
         com.example.app.ble.DeviceState.CALIBRATING -> "Calibrating"
@@ -185,22 +194,24 @@ private fun DeviceStatusLine(status: DeviceStatus) {
     }
     val fw = "${status.fwVersion shr 8}.${status.fwVersion and 0xFF}"
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            "Device state: $state · Firmware $fw",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (status.deviceState == com.example.app.ble.DeviceState.ERROR && status.errorCode != 0) {
+        if (!problemsOnly) {
+            Text(
+                "Device state: $state · Firmware $fw",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (status.hasError) {
             Text(
                 com.example.app.ble.DeviceErrors.message(status.errorCode),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        if (status.flags and (com.example.app.ble.DeviceErrorFlags.IMU1_MISSING or com.example.app.ble.DeviceErrorFlags.IMU2_MISSING) != 0) {
+        if (status.imuMissing) {
             Text("A motion sensor is not responding. Check the sensor cables.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         }
-        if (status.errorFlags.toInt() and 0x01 != 0) {
+        if (!problemsOnly && status.errorFlags.toInt() and 0x01 != 0) {
             Text(
                 "Sensor calibration data missing on the device: EMG readings are approximate.",
                 style = MaterialTheme.typography.bodyMedium,

@@ -1,5 +1,6 @@
 package com.example.app.data
 
+import com.example.app.ble.RepFlags
 import com.example.app.data.analysis.AnalysisJson
 import com.example.app.data.analysis.Curves
 import com.example.app.data.analysis.Fatigue
@@ -254,7 +255,17 @@ enum class FormIssue(val advice: String, internal val points: (StabilityLoss) ->
     SWING("Try not to swing your upper arm.", { it.swing }),
     TWIST("Try not to twist your forearm.", { it.twist }),
     SIDEWAYS("Try to curl straight up, not out to the side.", { it.plane }),
-    UNEVEN("Try to make every curl the same size and speed.", { it.consistency }),
+    UNEVEN("Try to make every curl the same size and speed.", { it.consistency });
+
+    companion object {
+        /** What the wearable's form check flagged in one rep; null when it flagged nothing. */
+        fun ofFlags(flags: Int): FormIssue? = when {
+            flags and RepFlags.NOT_CLEAN_SWING != 0 -> SWING
+            flags and RepFlags.NOT_CLEAN_TWIST != 0 -> TWIST
+            flags and RepFlags.NOT_CLEAN_PLANE != 0 -> SIDEWAYS
+            else -> null
+        }
+    }
 }
 
 /** [score] is 0–100; [issue] is named only when one part cost [PatientReview.ISSUE_MIN_POINTS] or more. */

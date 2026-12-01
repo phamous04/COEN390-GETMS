@@ -28,7 +28,10 @@ import androidx.core.content.FileProvider
 import com.example.app.data.ClinicianMetrics
 import com.example.app.data.RawEmgLoader
 import com.example.app.data.SessionCsv
+import com.example.app.data.SessionMetrics
+import com.example.app.data.SessionMetrics.MetricUnit
 import com.example.app.data.SessionRecording
+import com.example.app.data.local.HealthyArmEntity
 import com.example.app.data.local.SessionWithReps
 import com.example.app.ui.components.RawEmgChart
 import com.example.app.ui.components.ReBandCard
@@ -40,16 +43,16 @@ import com.example.app.ui.pairing.OutlineAction
 import com.example.app.ui.pairing.RawEmgState
 import com.example.app.ui.theme.Orange
 import com.example.app.ui.theme.Teal
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.temporal.WeekFields
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // --- Trends across sessions (clinician's patient page) -----------------------------------------
 
@@ -78,6 +81,7 @@ fun PatientTrends(sessions: List<SessionWithReps>) {
             if (points.isNotEmpty()) {
                 val first = formatSessionDate(points.first().startedAtMillis)
                 val last = formatSessionDate(points.last().startedAtMillis)
+                TrendChart("Squeeze force (muscle signal), share of the healthy arm", "%", points.map { it.forcePercentOfHealthy }, first, last)
                 TrendChart("Range of motion, share of the healthy arm", "%", points.map { it.romPercentOfHealthy }, first, last)
                 TrendChart("Mean muscle activation", "% MVC", points.map { it.meanActivationPct }, first, last)
                 TrendChart("Mean angular velocity", "°/s", points.map { it.meanVelocityDegPerS }, first, last)
@@ -92,6 +96,32 @@ fun PatientTrends(sessions: List<SessionWithReps>) {
                 "Week of ${weeks.first().weekStart.format(day)}",
                 "This week",
                 bars = true,
+            )
+        }
+    }
+}
+
+/**
+ * The patient's healthy-arm reference, from the latest session that has a complete one: since it
+ * is measured once, every later session carries the same values.
+ */
+@Composable
+fun HealthyArmReferenceCard(sessions: List<SessionWithReps>) {
+    val reference = remember(sessions) { HealthyArmEntity.fromHistory(sessions) } ?: return
+    ReBandCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Healthy-arm reference", style = MaterialTheme.typography.titleMedium)
+            InfoRow("Arm", armLabel(reference.arm))
+            InfoRow("Measured", formatSessionDate(reference.capturedAtMillis))
+            InfoRow("Reference force (squeeze − rest)", SessionMetrics.format((reference.mvcMv - reference.baselineMv).toDouble(), MetricUnit.MILLIVOLTS))
+            InfoRow("Maximum squeeze / resting signal", "${reference.mvcMv} mV / ${reference.baselineMv} mV")
+            InfoRow("Calibrated curl", SessionMetrics.format(reference.romRefX10 / 10.0, MetricUnit.DEGREES))
+            InfoRow("Reference curl, range", SessionMetrics.format(reference.curlRomX10 / 10.0, MetricUnit.DEGREES))
+            InfoRow("Reference curl, duration", SessionMetrics.format(reference.curlDurationMs / 1000.0, MetricUnit.SECONDS))
+            Text(
+                "Force is the muscle signal measured during the calibration squeeze; the wearable has no force sensor.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

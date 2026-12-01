@@ -93,7 +93,7 @@ fun SettingsScreen(
         NavCard(
             ReBandIcons.Clinician,
             "My clinician",
-            "Share your progress or manage access",
+            "Share your progress",
             onOpenMyClinician,
         )
 
@@ -121,10 +121,10 @@ fun SettingsScreen(
                         Text(
                             when {
                                 syncing -> "Syncing…"
-                                sessionsWaiting == 1 -> "1 session is saved on this phone and waiting to upload."
-                                sessionsWaiting > 1 -> "$sessionsWaiting sessions are saved on this phone and waiting to upload."
-                                syncError != null -> "Sessions on this phone are uploaded, but the server could not be checked for older ones."
-                                else -> "All sessions are synced."
+                                sessionsWaiting == 1 -> "1 session waiting to upload"
+                                sessionsWaiting > 1 -> "$sessionsWaiting sessions waiting to upload"
+                                syncError != null -> "Couldn't check for older sessions"
+                                else -> "All synced"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -132,7 +132,7 @@ fun SettingsScreen(
                     }
                 }
                 if (syncError != null && !syncing) {
-                    Text("Last error: $syncError", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    Text(syncError, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 }
                 OutlineAction("Sync now", Teal, onSyncNow, Modifier.fillMaxWidth(), loading = syncing)
             }

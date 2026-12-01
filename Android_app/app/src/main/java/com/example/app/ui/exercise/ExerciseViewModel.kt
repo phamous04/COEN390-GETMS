@@ -14,6 +14,8 @@ import com.example.app.ble.GattConstants
 import com.example.app.ble.RepEvent
 import com.example.app.ble.RepFlags
 import com.example.app.data.ExerciseSessionRepository
+import com.example.app.data.HealthyArmLookup
+import com.example.app.data.HealthyArmRepository
 import com.example.app.data.RecordingLabels
 import com.example.app.data.analysis.AnalysisJson
 import com.example.app.data.analysis.ArmCalibration
@@ -23,6 +25,7 @@ import com.example.app.data.analysis.SetAnalyzer
 import com.example.app.data.local.ExerciseRepEntity
 import com.example.app.data.local.ExerciseSessionEntity
 import com.example.app.data.local.ExerciseSetAnalysisEntity
+import com.example.app.data.local.HealthyArmEntity
 import com.example.app.data.local.InterruptionReason
 import com.example.app.data.local.SessionStatus
 import com.example.app.data.local.SetType
@@ -40,6 +43,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 enum class Arm(val db: String, val label: String) {
@@ -84,8 +88,22 @@ data class CalibrationProgress(val nextStep: Int = 1, val capturing: Int = 0) {
     val complete get() = nextStep > GattConstants.CAL_STEP_MVC
 }
 
+/** The patient's saved healthy-arm reference, as the setup screen needs it. */
+sealed interface HealthyArmState {
+    data object Loading : HealthyArmState
+    /** Confirmed: there is none yet, so the healthy arm is calibrated first. */
+    data object Missing : HealthyArmState
+    /** Measured earlier on [arm]: the healthy arm is not calibrated again. */
+    data class Saved(val arm: Arm) : HealthyArmState
+    /** Could not be looked up. The patient retries; this never starts a calibration. */
+    data class Failed(val message: String) : HealthyArmState
+}
+
 data class ExerciseUiState(
     val step: FlowStep = FlowStep.SETUP,
+    val healthyArm: HealthyArmState = HealthyArmState.Missing,
+    /** This session uses the saved reference: its healthy-arm steps are skipped. */
+    val referenceReused: Boolean = false,
     val exercisingArm: Arm? = null,
     val connected: Boolean = false,
     val supportsExercise: Boolean = false,
@@ -109,6 +127,8 @@ data class ExerciseUiState(
     val elapsedMs: Long = 0,
     /** Which set is next or running, and the totals of the sets that ended. */
     val sets: SetProgress = SetProgress(),
+    /** Flags ([RepFlags]) of the latest rep of the running set, for the form tip. */
+    val lastRepFlags: Int? = null,
     /** Seconds left of the rest before [currentSet]; 0 once the rest is over. */
     val restSecondsLeft: Int = 0,
     /** Stop was pressed before the previous set's target: ask whether to go on with [currentSet]. */
@@ -130,6 +150,10 @@ data class ExerciseUiState(
         get() = currentSet > 1 &&
             (step == FlowStep.REST_BETWEEN_SETS || step == FlowStep.EXERCISE_CALIBRATION || step == FlowStep.READY)
 
+    /** The wearable is not connected, too old, or reports an error. */
+    val wearableNeedsAttention: Boolean
+        get() = !connected || !supportsExercise || deviceState == DeviceState.ERROR
+
     /** Every precondition of the spec: connection, saved reference, calibrated exercising arm, device READY. */
     val canStartRecording: Boolean
         get() = step == FlowStep.READY && connected && supportsExercise && waiting == null &&
@@ -143,6 +167,10 @@ data class CalibrationValues(val romRefX10: Int, val mvcMv: Int, val baselineMv:
  * CALIBRATE 1-3 on the healthy arm -> START, first Rep Event, STOP (reference) -> CALIBRATE 1-3 on
  * the exercising arm -> for each of the [SETS_PLANNED] sets: START ... STOP (or the firmware's own
  * target-reps stop), with a rest in between. The device stays calibrated across the sets.
+ *
+ * The healthy arm is measured once per patient ([HealthyArmRepository]). Later sessions start at
+ * the exercising arm and get a copy of the saved reference.
+ *
  * The placement guide and the curl tutorial in between only change [FlowStep]; they send nothing.
  *
  * Only one command is in flight at a time ([pending]); each step waits for the Status notification
@@ -162,12 +190,16 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
     /** Offline raw-sensor capture (teammate's RecordingManager); this flow owns the device commands. */
     private val sensorRecorder = recordingServices.manager
     private val sessionSync = recordingServices.sessionSync
+    private val healthyArms = HealthyArmRepository.get(app)
 
-    private val _state = MutableStateFlow(ExerciseUiState())
+    private val _state = MutableStateFlow(ExerciseUiState(healthyArm = HealthyArmState.Loading))
     val state: StateFlow<ExerciseUiState> = _state.asStateFlow()
 
     private var patientId: String? = null
     private var session: ExerciseSessionEntity? = null
+    /** The saved reference, once it is known. Only ever replaced by another saved one. */
+    private var healthyArm: HealthyArmEntity? = null
+    private var healthyArmJob: Job? = null
 
     private sealed interface Pending {
         val sentAt: Long
@@ -182,6 +214,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
     private var timeoutJob: Job? = null
     private var tickerJob: Job? = null
     private var restJob: Job? = null
+    private var referenceAnalysisJob: Job? = null
     private var screenVisible = false
     private var startElapsed: Long = 0
     /** Recording time of the sets that ended; rests are not counted. */
@@ -241,6 +274,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         if (this.patientId == patientId) return
         this.patientId = patientId
         resetState()
+        loadHealthyArm()
         viewModelScope.launch {
             repo.closeStale(patientId, currentSessionId = "")
             sessionSync.upload(patientId)
@@ -250,6 +284,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
     /** Called when Start Exercise is opened: a finished flow starts over, a running one resumes. */
     fun onOpened() {
         if (_state.value.step == FlowStep.SUMMARY) resetState()
+        loadHealthyArm()
     }
 
     /** The flow screen is (or is no longer) shown; the next set only starts by itself while it is. */
@@ -259,8 +294,39 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Setup ----------------------------------------------------------------------------------
 
+    /**
+     * Looks up the saved reference while the setup screen is shown (also "Try again"). Continue
+     * stays off until it is found or confirmed missing.
+     */
+    fun loadHealthyArm() {
+        val patient = patientId ?: return
+        if (_state.value.step != FlowStep.SETUP || healthyArmJob?.isActive == true) return
+        if (healthyArm == null) _state.update { it.copy(healthyArm = HealthyArmState.Loading) }
+        healthyArmJob = viewModelScope.launch {
+            val result = healthyArms.load(patient)
+            if (result is HealthyArmLookup.Found) healthyArm = result.reference
+            // A reference that is already known stays in use if this lookup could not repeat it.
+            val known = healthyArm
+            if (_state.value.step != FlowStep.SETUP) return@launch
+            _state.update {
+                when {
+                    known != null -> it.withHealthyArm(known)
+                    result is HealthyArmLookup.Failed -> it.copy(healthyArm = HealthyArmState.Failed(result.message))
+                    else -> it.copy(healthyArm = HealthyArmState.Missing)
+                }
+            }
+        }
+    }
+
+    /** The exercising arm is the one that is not the saved healthy arm. */
+    private fun ExerciseUiState.withHealthyArm(reference: HealthyArmEntity): ExerciseUiState {
+        val arm = Arm.of(reference.arm) ?: return this
+        return copy(healthyArm = HealthyArmState.Saved(arm), exercisingArm = arm.other)
+    }
+
     fun selectExercisingArm(arm: Arm) {
-        if (_state.value.step != FlowStep.SETUP) return
+        val s = _state.value
+        if (s.step != FlowStep.SETUP || s.healthyArm != HealthyArmState.Missing) return
         _state.update { it.copy(exercisingArm = arm) }
     }
 
@@ -269,6 +335,8 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         val arm = s.exercisingArm ?: return
         val patient = patientId ?: return
         if (s.step != FlowStep.SETUP) return
+        val saved = healthyArm.takeIf { s.healthyArm is HealthyArmState.Saved }
+        if (saved == null && s.healthyArm != HealthyArmState.Missing) return
         val now = System.currentTimeMillis()
         session = ExerciseSessionEntity(
             id = s.sessionId,
@@ -276,22 +344,60 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
             exercisingArm = arm.db,
             referenceArm = arm.other.db,
             setsPlanned = s.setsPlanned,
+            referenceCapturedAtMillis = saved?.capturedAtMillis,
+            referenceRomRefX10 = saved?.romRefX10,
+            referenceMvcMv = saved?.mvcMv,
+            referenceBaselineMv = saved?.baselineMv,
             createdAtMillis = now,
             updatedAtMillis = now,
         )
-        _state.update { it.copy(step = FlowStep.PLACEMENT, error = null) }
+        if (saved == null) {
+            _state.update { it.copy(step = FlowStep.PLACEMENT, error = null) }
+        } else {
+            // Straight to the exercising arm. Its rows are stored with the session ([storeSavedReference]).
+            _state.update {
+                it.copy(
+                    step = FlowStep.SWITCH_ARM,
+                    referenceReused = true,
+                    referenceRep = saved.curl(s.sessionId).toEvent(),
+                    referenceCalibration = CalibrationValues(saved.romRefX10, saved.mvcMv, saved.baselineMv),
+                    referenceAnalysis = saved.analysisJson?.let(AnalysisJson::decode),
+                    error = null,
+                )
+            }
+        }
+    }
+
+    /** The saved reference's curl and analysis as this session's own, behind its session row. */
+    private fun storeSavedReference() {
+        val saved = healthyArm ?: return
+        val sessionId = _state.value.sessionId
+        db {
+            repo.addReps(listOf(saved.curl(sessionId)))
+            saved.analysis(sessionId)?.let { repo.saveAnalysis(it) }
+        }
     }
 
     // --- Placement guide and curl tutorial (no device commands) ---------------------------------
 
-    /** Back from the healthy-arm placement guide. Nothing is calibrated or stored yet, so the arm can still be changed. */
+    /** Back from the first placement guide of the session. Nothing is calibrated or stored yet. */
     fun backToSetup() {
-        if (_state.value.step != FlowStep.PLACEMENT) return
+        val s = _state.value
+        if (s.step != FlowStep.PLACEMENT && !(s.step == FlowStep.SWITCH_ARM && s.referenceReused)) return
         session = null
-        _state.update { it.copy(step = FlowStep.SETUP, error = null) }
+        _state.update {
+            it.copy(
+                step = FlowStep.SETUP,
+                referenceReused = false,
+                referenceRep = null,
+                referenceCalibration = null,
+                referenceAnalysis = null,
+                error = null,
+            )
+        }
     }
 
-    /** "Done, calibrate": the wearable is on the healthy arm. */
+    /** "I'm ready": the wearable is on the healthy arm. */
     fun confirmPlacement() {
         if (_state.value.step != FlowStep.PLACEMENT) return
         _state.update { it.copy(step = FlowStep.REFERENCE_CALIBRATION, calibration = CalibrationProgress(), error = null) }
@@ -378,9 +484,12 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 exerciseMvcMv = values.mvcMv,
                 exerciseBaselineMv = values.baselineMv,
                 targetReps = status.targetReps,
+                firmwareVersion = status.fwVersion,
+                deviceName = s.deviceName,
                 updatedAtMillis = now,
             )
             persist()
+            if (s.referenceReused) storeSavedReference()
             _state.update {
                 it.copy(
                     step = FlowStep.READY,
@@ -420,17 +529,67 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         send(Pending.Stop(now()), "Stopping…", 6_000) { ble.stopRecording() }
     }
 
+    /**
+     * Saves the reference for good, for this and every later session. The flow only goes on once
+     * it is stored on the phone; the upload is tried right away and otherwise done in the background.
+     */
     fun acceptReference() {
         val s = _state.value
-        if (s.step != FlowStep.REFERENCE_REVIEW || s.referenceRep == null) return
-        session = session?.copy(referenceCapturedAtMillis = System.currentTimeMillis(), updatedAtMillis = System.currentTimeMillis())
-        persist()
-        _state.update { it.copy(step = FlowStep.SWITCH_ARM, error = null, notice = null) }
+        val rep = s.referenceRep
+        val arm = s.referenceArm
+        val calibration = s.referenceCalibration
+        val patient = patientId
+        if (s.step != FlowStep.REFERENCE_REVIEW || s.waiting != null) return
+        if (rep == null || arm == null || calibration == null || patient == null) return
+        _state.update { it.copy(waiting = SAVING_HEALTHY_ARM, error = null, notice = null) }
+        viewModelScope.launch {
+            referenceAnalysisJob?.join()
+            // Recorded again or left meanwhile: this curl was not accepted any more.
+            fun current() = _state.value.let { it.step == FlowStep.REFERENCE_REVIEW && it.referenceRep === rep }
+            if (!current()) return@launch
+            val measured = HealthyArmEntity.of(
+                patientId = patient,
+                arm = arm.db,
+                romRefX10 = calibration.romRefX10,
+                mvcMv = calibration.mvcMv,
+                baselineMv = calibration.baselineMv,
+                capturedAtMillis = System.currentTimeMillis(),
+                curl = rep.toEntity(s.sessionId, SetType.REFERENCE, setIndex = 1),
+                analysisJson = _state.value.referenceAnalysis?.let(AnalysisJson::encode),
+            )
+            if (!measured.valid) {
+                _state.update { it.copy(waiting = null, error = "This measurement is incomplete. Please record it again.") }
+                return@launch
+            }
+            val saved = try {
+                healthyArms.save(measured)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Healthy-arm reference not stored", e)
+                _state.update { it.copy(waiting = null, error = "Couldn't save your healthy arm. Please try again.") }
+                return@launch
+            }
+            healthyArm = saved
+            val uploaded = withTimeoutOrNull(UPLOAD_WAIT_MS) { sessionSync.uploadReference(patient) } ?: false
+            if (!current()) return@launch
+            session = session?.copy(referenceCapturedAtMillis = saved.capturedAtMillis, updatedAtMillis = System.currentTimeMillis())
+            persist()
+            _state.update {
+                it.copy(
+                    step = FlowStep.SWITCH_ARM,
+                    healthyArm = HealthyArmState.Saved(arm),
+                    waiting = null,
+                    error = null,
+                    notice = if (uploaded) "Healthy arm saved." else "Healthy arm saved on this phone. It will sync when you're online.",
+                )
+            }
+        }
     }
 
     fun confirmArmSwitched() {
         if (_state.value.step != FlowStep.SWITCH_ARM) return
-        _state.update { it.copy(step = FlowStep.EXERCISE_CALIBRATION, calibration = CalibrationProgress(), error = null) }
+        _state.update { it.copy(step = FlowStep.EXERCISE_CALIBRATION, calibration = CalibrationProgress(), error = null, notice = null) }
     }
 
     // --- Exercising-arm recording ---------------------------------------------------------------
@@ -449,13 +608,13 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Ends the rest ("Skip rest", "Start set N", or the countdown reaching zero) and starts the
-     * next set. The device is still calibrated in READY / STOPPED, so START is sent directly; in
+     * Ends the rest between two sets (the countdown reached zero, or "Start" after it) and starts
+     * the next set. The device is still calibrated in READY / STOPPED, so START is sent directly; in
      * any other state the exercising arm is calibrated again first.
      */
     fun startNextSet() {
         val s = _state.value
-        if (s.step != FlowStep.REST_BETWEEN_SETS || s.confirmNextSet) return
+        if (s.step != FlowStep.REST_BETWEEN_SETS || s.confirmNextSet || s.restSecondsLeft > 0) return
         if (!readyForCommand()) return
         restJob?.cancel()
         _state.update { it.copy(restSecondsLeft = 0) }
@@ -568,7 +727,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(repCount = status.repCount, cleanCount = status.cleanCount) }
                     if (_state.value.connectionLostWhileRecording) {
                         // Reconnected while the device kept recording: fetch the reps we missed.
-                        _state.update { it.copy(connectionLostWhileRecording = false, notice = "Reconnected. Recording continued on the wearable.") }
+                        _state.update { it.copy(connectionLostWhileRecording = false, notice = "Reconnected. Keep going.") }
                         ble.requestReps(lastExerciseRepIndex + 1)
                     }
                 }
@@ -625,7 +784,10 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 setReps[rep.repIndex] = rep
                 lastExerciseRepIndex = maxOf(lastExerciseRepIndex, rep.repIndex)
                 db { repo.addReps(listOf(rep.toEntity(sessionId, SetType.EXERCISE, setIndex = set))) }
-                _state.update { it.copy(repCount = maxOf(it.repCount, rep.repIndex)) }
+                val live = rep.flags and RepFlags.REPLAYED == 0
+                _state.update {
+                    it.copy(repCount = maxOf(it.repCount, rep.repIndex), lastRepFlags = if (live) rep.flags else it.lastRepFlags)
+                }
             }
             else -> Unit
         }
@@ -641,7 +803,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(step = FlowStep.REFERENCE_REVIEW, error = null) }
         val emg = takeEmg()
         val calibration = _state.value.referenceCalibration
-        viewModelScope.launch {
+        referenceAnalysisJob = viewModelScope.launch {
             val analysis = analyze(emg, SetType.REFERENCE, setIndex = 1, listOf(rep), calibration) ?: return@launch
             // Recorded again (or the flow left) meanwhile: that curl gets its own analysis.
             if (_state.value.referenceRep !== rep) return@launch
@@ -670,6 +832,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
                 cleanCount = 0,
                 elapsedMs = 0,
                 targetReps = status.targetReps,
+                lastRepFlags = null,
                 restSecondsLeft = 0,
                 confirmNextSet = false,
                 setAnalysis = null,
@@ -853,7 +1016,7 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
             }
             restJob = null
             // The wearable is only started by itself while the patient is watching the countdown end
-            // (not after the app was in the background or asleep); otherwise "Start set N" waits.
+            // (not after the app was in the background or asleep); otherwise "Start" waits.
             val onTime = SystemClock.elapsedRealtime() - end < 1_000
             if (onTime && screenVisible && sensorRecorder.inForeground) startNextSet()
         }
@@ -1019,13 +1182,16 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         emgReceived = 0
         emgLost = 0
         errorFlagsSeen = 0
-        _state.value = ExerciseUiState(
+        val fresh = ExerciseUiState(
+            // Known for good once it is saved; otherwise [loadHealthyArm] answers it.
+            healthyArm = HealthyArmState.Loading,
             sessionId = UUID.randomUUID().toString(),
             connected = ble.servicesReady.value,
             supportsExercise = ble.supportsExercise.value,
             deviceName = ble.connectedDeviceName.value,
             deviceStatus = ble.deviceStatus.value,
         )
+        _state.value = healthyArm?.let { fresh.withHealthyArm(it) } ?: fresh
     }
 
     private fun now() = SystemClock.elapsedRealtime()
@@ -1046,7 +1212,23 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         flags = flags and RepFlags.PERSISTED_MASK,
     )
 
+    private fun ExerciseRepEntity.toEvent() = RepEvent(
+        repIndex = repIndex,
+        startMs = startMs,
+        durationMs = durationMs,
+        romX10 = romX10,
+        peakActivationX10 = peakActivationX10,
+        meanActivationX10 = meanActivationX10,
+        twistDeg = twistDeg,
+        swingDeg = swingDeg,
+        planeDeg = planeDeg,
+        flags = flags,
+    )
+
     private companion object {
         const val TAG = "ExerciseFlow"
+        const val SAVING_HEALTHY_ARM = "Saving your healthy arm…"
+        /** How long the patient waits for the upload of a reference that is already saved on the phone. */
+        const val UPLOAD_WAIT_MS = 8_000L
     }
 }

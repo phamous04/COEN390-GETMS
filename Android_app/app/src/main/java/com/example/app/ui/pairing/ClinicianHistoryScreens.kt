@@ -1,13 +1,14 @@
 package com.example.app.ui.pairing
 
-import com.example.app.data.SessionRecording
-import com.example.app.data.local.SessionWithReps
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.example.app.data.SessionRecording
+import com.example.app.data.local.SessionWithReps
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.history.ExportCsvAction
+import com.example.app.ui.history.HealthyArmReferenceCard
 import com.example.app.ui.history.PatientTrends
 import com.example.app.ui.history.RawEmgCard
 import com.example.app.ui.history.SessionDetailPage
@@ -37,6 +38,7 @@ internal fun ClinicianPatientHistoryContent(state: PatientSessionsState, onOpenS
         )
         is PatientSessionsState.Ok -> {
             if (s.sessions.isNotEmpty()) {
+                HealthyArmReferenceCard(s.sessions)
                 PatientTrends(s.sessions)
                 ExportCsvAction("Export all sessions (CSV)", s.sessions)
             }

@@ -6,6 +6,7 @@ import android.util.Log
 import android.system.Os
 import android.system.OsConstants
 import com.example.app.data.ExerciseSessionRepository
+import com.example.app.data.HealthyArmRepository
 import com.example.app.data.RecordingManager
 import com.example.app.data.RecordingRepository
 import com.example.app.data.RecordingUploadWorker
@@ -49,7 +50,11 @@ class RecordingServices(context: Context) {
     // Workers and recording creation both wait for this one recovery pass, avoiding live-writer races.
     val ready = scope.async(Dispatchers.IO) { repository.recover() }
     val manager = RecordingManager(context, scope, ready, repository)
-    val sessionSync = SessionSyncCoordinator(ExerciseSessionRepository.get(context), scope + Dispatchers.IO) {
+    val sessionSync = SessionSyncCoordinator(
+        ExerciseSessionRepository.get(context),
+        scope + Dispatchers.IO,
+        syncReference = HealthyArmRepository.get(context)::syncPending,
+    ) {
         SessionSyncWorker.enqueue(context)
     }
 

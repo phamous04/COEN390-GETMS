@@ -40,6 +40,20 @@ interface ExerciseSessionRemote {
     suspend fun assignedPatientsActivity(): List<PatientActivity>
 }
 
+/** Calls a server function as the signed-in user; any failure becomes a [PairingException]. */
+internal suspend fun callRpc(function: String, params: JsonObject? = null): JsonElement {
+    if (!SupabaseProvider.configured) throw PairingException(PairingException.Kind.ServerNotReady)
+    try {
+        val result = if (params == null) SupabaseProvider.postgrest.rpc(function)
+        else SupabaseProvider.postgrest.rpc(function, params)
+        return Json.parseToJsonElement(result.data.ifBlank { "null" })
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw PairingException.from(e)
+    }
+}
+
 /**
  * Supabase side of exercise sessions. See supabase/migrations/20261118000000_exercise_sessions.sql,
  * 20261126000000_exercise_sets.sql (sets), 20261129000000_set_analysis.sql (set analysis) and
@@ -47,22 +61,9 @@ interface ExerciseSessionRemote {
  * The server takes the patient id from the session JWT; the app never sends it for writes.
  */
 class ExerciseRemoteRepository : ExerciseSessionRemote {
-    private suspend fun call(function: String, params: JsonObject? = null): JsonElement {
-        if (!SupabaseProvider.configured) throw PairingException(PairingException.Kind.ServerNotReady)
-        try {
-            val result = if (params == null) SupabaseProvider.postgrest.rpc(function)
-            else SupabaseProvider.postgrest.rpc(function, params)
-            return Json.parseToJsonElement(result.data.ifBlank { "null" })
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw PairingException.from(e)
-        }
-    }
-
     /** Uploads one finished session; safe to repeat (the server ignores a known id). */
     override suspend fun save(session: SessionWithReps, recordings: List<SessionRecording>) {
-        call(
+        callRpc(
             "save_exercise_session",
             buildJsonObject {
                 put("p_session", ExerciseJson.sessionToJson(session.session))
@@ -74,12 +75,12 @@ class ExerciseRemoteRepository : ExerciseSessionRemote {
     }
 
     override suspend fun sessions(patientId: String): RemoteSessions {
-        val json = call("get_exercise_sessions", buildJsonObject { put("p_patient_id", patientId) })
+        val json = callRpc("get_exercise_sessions", buildJsonObject { put("p_patient_id", patientId) })
         return ExerciseJson.sessions(json, patientId)
     }
 
     override suspend fun assignedPatientsActivity(): List<PatientActivity> =
-        ExerciseJson.activity(call("get_assigned_patients_activity"))
+        ExerciseJson.activity(callRpc("get_assigned_patients_activity"))
 }
 
 /** Pure mapping between Room rows and the RPC JSON, for unit tests. */
@@ -204,24 +205,7 @@ object ExerciseJson {
                 synced = true,
                 updatedAtMillis = millis(s.string("created_at")) ?: 0L,
             )
-            val reps = (s["reps"] as? JsonArray).orEmpty().map { rItem ->
-                val r = rItem as JsonObject
-                ExerciseRepEntity(
-                    sessionId = id,
-                    setType = r.string("set_type") ?: "exercise",
-                    setIndex = r.int("set_index") ?: 1,
-                    repIndex = r.int("rep_index") ?: 0,
-                    startMs = r.long("start_ms") ?: 0,
-                    durationMs = r.int("duration_ms") ?: 0,
-                    romX10 = r.int("rom_deg_x10") ?: 0,
-                    peakActivationX10 = r.int("peak_activation_pct_mvc_x10") ?: 0,
-                    meanActivationX10 = r.int("mean_activation_pct_mvc_x10") ?: 0,
-                    twistDeg = r.int("twist_deg") ?: 0,
-                    swingDeg = r.int("swing_deg") ?: 0,
-                    planeDeg = r.int("plane_deg") ?: 0,
-                    flags = r.int("flags") ?: 0,
-                )
-            }
+            val reps = (s["reps"] as? JsonArray).orEmpty().map { rep(it as JsonObject, id) }
             // A server without the set-analysis migration returns no "set_analysis".
             val analyses = (s["set_analysis"] as? JsonArray).orEmpty().mapNotNull { aItem ->
                 val a = aItem as? JsonObject ?: return@mapNotNull null
@@ -249,6 +233,23 @@ object ExerciseJson {
         return RemoteSessions.Ok(list, recordings)
     }
 
+    /** One rep object, as written by [repsToJson]. */
+    internal fun rep(r: JsonObject, sessionId: String) = ExerciseRepEntity(
+        sessionId = sessionId,
+        setType = r.string("set_type") ?: "exercise",
+        setIndex = r.int("set_index") ?: 1,
+        repIndex = r.int("rep_index") ?: 0,
+        startMs = r.long("start_ms") ?: 0,
+        durationMs = r.int("duration_ms") ?: 0,
+        romX10 = r.int("rom_deg_x10") ?: 0,
+        peakActivationX10 = r.int("peak_activation_pct_mvc_x10") ?: 0,
+        meanActivationX10 = r.int("mean_activation_pct_mvc_x10") ?: 0,
+        twistDeg = r.int("twist_deg") ?: 0,
+        swingDeg = r.int("swing_deg") ?: 0,
+        planeDeg = r.int("plane_deg") ?: 0,
+        flags = r.int("flags") ?: 0,
+    )
+
     fun activity(json: JsonElement): List<PatientActivity> = (json as? JsonArray).orEmpty().map { item ->
         val o = item as JsonObject
         PatientActivity(
@@ -258,7 +259,7 @@ object ExerciseJson {
         )
     }
 
-    private fun iso(millis: Long) = Instant.ofEpochMilli(millis).toString()
+    internal fun iso(millis: Long) = Instant.ofEpochMilli(millis).toString()
 
     fun millis(iso: String?): Long? = iso?.let {
         runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }
@@ -266,9 +267,9 @@ object ExerciseJson {
             .getOrNull()
     }
 
-    private fun JsonObject.string(key: String): String? =
+    internal fun JsonObject.string(key: String): String? =
         this[key]?.let { if (it is JsonNull) null else it.jsonPrimitive.contentOrNull }
 
-    private fun JsonObject.long(key: String): Long? = string(key)?.toDoubleOrNull()?.toLong()
-    private fun JsonObject.int(key: String): Int? = long(key)?.toInt()
+    internal fun JsonObject.long(key: String): Long? = string(key)?.toDoubleOrNull()?.toLong()
+    internal fun JsonObject.int(key: String): Int? = long(key)?.toInt()
 }

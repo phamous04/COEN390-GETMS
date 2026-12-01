@@ -5,8 +5,8 @@ import com.example.app.ble.DeviceState
 /** Exercising-arm sets per session. Constant for now. */
 const val SETS_PLANNED = 2
 
-/** Rest between two sets, in seconds. The patient may skip it. */
-const val REST_SECONDS = 30
+/** Rest between two sets, in seconds. There is none between the reps of a set or after the last set. */
+const val REST_SECONDS = 10
 
 /** What the flow does once the device has reported STOPPED for a set. */
 enum class AfterSet {
@@ -55,6 +55,10 @@ data class SetProgress(
         copy(repCount = repCount + reps, cleanCount = cleanCount + clean)
 
     companion object {
+        /** The rep the patient is doing, 1-based, when [reps] are counted. [targetReps] 0 = unlimited. */
+        fun currentRep(reps: Int, targetReps: Int): Int =
+            if (targetReps > 0) (reps + 1).coerceAtMost(targetReps) else reps + 1
+
         /**
          * START is accepted from READY and STOPPED while the device is still calibrated
          * (BLE_PROTOCOL.md), so the next set needs no recalibration. In any other state the
