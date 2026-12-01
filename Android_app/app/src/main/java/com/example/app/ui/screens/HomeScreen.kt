@@ -1,7 +1,6 @@
 package com.example.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -18,9 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.app.data.WeeklyActivity
@@ -32,11 +29,10 @@ import com.example.app.ui.pairing.OutlineAction
 import com.example.app.ui.components.ReBandLogo
 import com.example.app.ui.components.WearableStatusCard
 import com.example.app.ui.theme.Teal
-import com.example.app.ui.theme.TealDark
 
 @Composable
 fun HomeScreen(
-    email: String?,
+    fullName: String?,
     wearable: WearableUiState,
     weekly: WeeklyActivity?,
     onConnectWearable: () -> Unit,
@@ -53,21 +49,16 @@ fun HomeScreen(
     ) {
         ReBandLogo()
 
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(Brush.linearGradient(listOf(Teal, TealDark)))
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text("Welcome back!", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-            if (email != null) {
-                Text(email, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
-            }
-        }
+        // Simple greeting using the name from the patient's profile (falls back if no name is set).
+        val name = fullName?.trim().orEmpty()
+        Text(
+            if (name.isNotEmpty()) "Welcome Back, $name!" else "Welcome Back!",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = Teal,
+        )
 
-        WearableStatusCard(wearable) {
+        WearableStatusCard(wearable, simple = true) {
             when (wearable.status) {
                 WearableStatus.Connected, WearableStatus.Connecting -> Unit
                 else -> OutlinedButton(
@@ -88,12 +79,6 @@ fun HomeScreen(
             if (recent != null) {
                 Text("Most recent completed exercise", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SessionListItem(recent) { onOpenSession(recent.session.id) }
-            } else {
-                Text(
-                    "No completed sessions yet. Your first Bicep Curl session will show up here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             OutlineAction("View history", Teal, onOpenHistory, Modifier.fillMaxWidth())
         }
@@ -105,12 +90,6 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("Ready for today's exercise?", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-            Text(
-                "Put on your ReBand wearable and follow the session at your own pace.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
         }
         // Enabled only once the shared BLE connection is up and the ReBand service is validated.
         PrimaryButton(

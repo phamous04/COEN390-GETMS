@@ -31,32 +31,29 @@ import com.example.app.ui.theme.Orange
 import com.example.app.ui.theme.StatusGrey
 import com.example.app.ui.theme.Teal
 
-/** BLE link plus the firmware-reported device state, as one compact card. */
+/** Slim wearable status line ("Status: Ready"), same wording as the Home screen card. */
 @Composable
 fun DeviceConnectionCard(state: ExerciseUiState, modifier: Modifier = Modifier) {
     val (label, color) = when {
         !state.connected -> "Not connected" to MaterialTheme.colorScheme.error
-        !state.supportsExercise -> "Connected · firmware without rep counting" to Orange
+        !state.supportsExercise -> "Firmware without rep counting" to Orange
         else -> when (state.deviceState) {
-            DeviceState.IDLE -> "Connected · idle" to Teal
-            DeviceState.CALIBRATING -> "Connected · calibrating" to Orange
-            DeviceState.READY -> "Connected · ready" to Teal
-            DeviceState.RECORDING -> "Connected · recording" to Teal
-            DeviceState.STOPPED -> "Connected · stopped" to Teal
-            DeviceState.ERROR -> "Connected · error" to MaterialTheme.colorScheme.error
+            DeviceState.CALIBRATING -> "Calibrating" to Orange
+            DeviceState.READY -> "Ready" to Teal
+            DeviceState.RECORDING -> "Recording" to Teal
+            DeviceState.STOPPED -> "Stopped" to Teal
+            DeviceState.ERROR -> "Error" to MaterialTheme.colorScheme.error
             else -> "Connected" to Teal
         }
     }
-    ReBandCard(modifier) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(12.dp).clip(CircleShape).background(color))
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text("Wearable: $label", style = MaterialTheme.typography.titleSmall)
-                state.deviceName?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Text(
+            "Status: $label",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 10.dp),
+        )
     }
 }
 
@@ -68,10 +65,10 @@ private val calibrationCues = listOf(
 
 /** Three-step calibration progress with the cue for the next step. */
 @Composable
-fun CalibrationProgressCard(progress: CalibrationProgress, armLabel: String) {
+fun CalibrationProgressCard(progress: CalibrationProgress) {
     ReBandCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Calibration · $armLabel", style = MaterialTheme.typography.titleMedium)
+            Text("Calibration", style = MaterialTheme.typography.titleMedium)
             calibrationCues.forEachIndexed { i, (title, cue) ->
                 val step = i + 1
                 val done = progress.nextStep > step
@@ -153,7 +150,7 @@ fun RepetitionCounter(count: Int, target: Int, modifier: Modifier = Modifier) {
         Text("Repetitions", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("$count", fontSize = 72.sp, fontWeight = FontWeight.Bold, color = Teal, textAlign = TextAlign.Center)
         if (target > 0) {
-            Text("The wearable finishes the set at $target reps", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("of $target", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

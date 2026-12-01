@@ -264,9 +264,11 @@ class BleManager(private val context: Context) {
             _isScanning.value = false
             _lastError.value = "Bluetooth permission is required to scan for devices."
         } catch (e: Exception) {
+            // E.g. Bluetooth was turned off after the check above.
             Log.e(TAG, "Failed to start BLE scan", e)
-            // Fallback scan without filters if service UUID filter fails
-            scanner.startScan(null, settings, scanCallback)
+            mainHandler.removeCallbacks(scanTimeout)
+            _isScanning.value = false
+            _lastError.value = "Couldn't start scanning. Check that Bluetooth is on and try again."
         }
     }
 

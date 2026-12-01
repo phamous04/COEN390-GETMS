@@ -505,7 +505,9 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
         stopReferenceCapture("The session was left before the exercising arm was recorded.")
         val patient = patientId
         resetState()
-        if (patient != null) viewModelScope.launch { repo.closeStale(patient, currentSessionId = _state.value.sessionId) }
+        // Queued behind the draft's own writes: a rep stored after its session row is deleted would fail.
+        val newSessionId = _state.value.sessionId
+        if (patient != null) db { repo.closeStale(patient, currentSessionId = newSessionId) }
     }
 
     fun clearMessages() = _state.update { it.copy(error = null, notice = null) }
@@ -750,10 +752,9 @@ class ExerciseViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun recoverMissingReps(expected: Int) {
         val missing = (1..expected).any { it !in setReps }
-        if (missing && _state.value.connected) {
-            ble.requestReps(1)
-            delay(1_500)
-        }
+        // Asks the BLE link itself: right after a reconnect the Status that gets us here arrives
+        // before this screen's `connected` is updated. False when there is no connection.
+        if (missing && ble.requestReps(1)) delay(1_500)
     }
 
     // --- Analysis and raw capture ---------------------------------------------------------------

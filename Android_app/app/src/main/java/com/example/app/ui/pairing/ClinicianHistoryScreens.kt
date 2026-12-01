@@ -1,5 +1,7 @@
 package com.example.app.ui.pairing
 
+import com.example.app.data.SessionRecording
+import com.example.app.data.local.SessionWithReps
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -19,6 +21,12 @@ import com.example.app.ui.theme.Teal
 @Composable
 fun ClinicianPatientHistory(viewModel: ClinicianHistoryViewModel, onOpenSession: (String) -> Unit, onRetry: () -> Unit) {
     val state by viewModel.sessions.collectAsState()
+    ClinicianPatientHistoryContent(state, onOpenSession, onRetry)
+}
+
+/** Draws the history from [state]; no ViewModel needed (used by previews). */
+@Composable
+internal fun ClinicianPatientHistoryContent(state: PatientSessionsState, onOpenSession: (String) -> Unit, onRetry: () -> Unit) {
     when (val s = state) {
         PatientSessionsState.Loading -> LoadingBlock("Loading exercise history…")
         is PatientSessionsState.Failed -> ErrorBlock(s.message, onRetry)
@@ -49,6 +57,28 @@ fun ClinicianSessionDetail(viewModel: ClinicianHistoryViewModel, patientId: Stri
     val rawEmg by viewModel.rawEmg.collectAsState()
     // The raw signal is held in memory only while its session is on screen.
     DisposableEffect(sessionId) { onDispose { viewModel.clearRawEmg() } }
+    ClinicianSessionDetailContent(
+        state = state,
+        rawEmg = rawEmg,
+        patientId = patientId,
+        sessionId = sessionId,
+        onBack = onBack,
+        onRetry = { viewModel.loadPatient(patientId) },
+        onLoadRawEmg = viewModel::loadRawEmg,
+    )
+}
+
+/** Draws one session from [state]; no ViewModel needed (used by previews). */
+@Composable
+internal fun ClinicianSessionDetailContent(
+    state: PatientSessionsState,
+    rawEmg: RawEmgState,
+    patientId: String,
+    sessionId: String,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onLoadRawEmg: (SessionWithReps, List<SessionRecording>) -> Unit,
+) {
     when (val s = state) {
         PatientSessionsState.NoAccess -> PairingPage("Session details", onBack = onBack) {
             EmptyState(ReBandIcons.People, "No access", "This patient is no longer connected to you, so their records can't be shown.") {
@@ -56,7 +86,7 @@ fun ClinicianSessionDetail(viewModel: ClinicianHistoryViewModel, patientId: Stri
             }
         }
         is PatientSessionsState.Failed -> PairingPage("Session details", onBack = onBack) {
-            ErrorBlock(s.message) { viewModel.loadPatient(patientId) }
+            ErrorBlock(s.message, onRetry)
         }
         PatientSessionsState.Loading -> SessionDetailPage(null, loaded = false, onBack = onBack)
         is PatientSessionsState.Ok -> SessionDetailPage(
@@ -65,7 +95,7 @@ fun ClinicianSessionDetail(viewModel: ClinicianHistoryViewModel, patientId: Stri
             onBack = onBack,
         ) { data ->
             val recordings = s.recordings[data.session.id].orEmpty()
-            RawEmgCard(data, recordings, rawEmg) { viewModel.loadRawEmg(data, recordings) }
+            RawEmgCard(data, recordings, rawEmg) { onLoadRawEmg(data, recordings) }
             ExportCsvAction("Export this session (CSV)", listOf(data))
         }
     }

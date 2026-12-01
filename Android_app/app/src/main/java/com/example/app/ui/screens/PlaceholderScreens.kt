@@ -1,5 +1,7 @@
 package com.example.app.ui.screens
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -33,7 +35,7 @@ fun LoadingScreen() {
 @Composable
 fun ExercisesScreen(canStart: Boolean, onStartBicepCurl: () -> Unit, onConnectWearable: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         ScreenTitle("Exercises")
@@ -44,7 +46,7 @@ fun ExercisesScreen(canStart: Boolean, onStartBicepCurl: () -> Unit, onConnectWe
                     Column(Modifier.padding(start = 14.dp)) {
                         Text("Bicep Curl", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Healthy-arm reference, calibration, then your exercise set. Reps are counted by the wearable.",
+                            "Reference curl, calibration, then your set.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -52,7 +54,6 @@ fun ExercisesScreen(canStart: Boolean, onStartBicepCurl: () -> Unit, onConnectWe
                 }
                 PrimaryButton("Start Bicep Curl", onClick = onStartBicepCurl, enabled = canStart)
                 if (!canStart) {
-                    Text("Connect your ReBand wearable first.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlineAction("Connect Wearable", Teal, onConnectWearable, Modifier.fillMaxWidth())
                 }
             }

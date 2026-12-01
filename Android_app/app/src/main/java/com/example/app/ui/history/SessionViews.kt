@@ -147,15 +147,13 @@ fun SessionDetailContent(data: SessionWithReps) {
                 Text(ExerciseType.label(s.exerciseType), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 StatusPill(statusLabel(s.status), statusColor(s.status))
             }
-            InfoRow("Date", formatSessionDate(data.startMillis))
-            InfoRow("Start time", formatSessionTime(s.startedAtMillis))
+            InfoRow("Date", "${formatSessionDate(data.startMillis)} · ${formatSessionTime(s.startedAtMillis)}")
             InfoRow("Duration", SessionMetrics.clock(s.durationMs))
             InfoRow("Exercising arm", armLabel(s.exercisingArm))
-            InfoRow("Healthy (reference) arm", armLabel(s.referenceArm))
             InfoRow("Repetitions", "${s.repCount}")
-            InfoRow("Clean repetitions (passed form check)", "${s.cleanRepCount}")
+            InfoRow("Clean repetitions", "${s.cleanRepCount}")
             if (s.setsPlanned > 1) InfoRow("Sets completed", "${s.setsCompleted} of ${s.setsPlanned}")
-            if (s.targetReps > 0) InfoRow("Wearable set length", "${s.targetReps} reps")
+            if (s.targetReps > 0) InfoRow("Target per set", "${s.targetReps} reps")
             s.interruptionReason?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
@@ -217,10 +215,10 @@ fun ComparisonSection(data: SessionWithReps) {
     val rows = SessionMetrics.comparison(data)
     ReBandCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Healthy Arm vs Exercising Arm", style = MaterialTheme.typography.titleMedium)
+            Text("Healthy vs exercising arm", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Healthy arm: the single reference curl. Exercising arm: average of all counted reps of every set unless noted. " +
-                    "These are measurements only, not a recovery score or diagnosis.",
+                "Healthy = your reference curl. Exercising = average of your reps across all sets, unless noted. " +
+                    "Measurements only, not a diagnosis.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -250,11 +248,6 @@ fun ComparisonSection(data: SessionWithReps) {
                     row.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            Text(
-                "Difference = exercising − healthy; the percentage is the exercising value as a share of the healthy value.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -366,10 +359,6 @@ fun WeeklyActivityChart(week: WeeklyActivity) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 week.days.forEach { DayCell(it) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatBlock("Completed sessions", "${week.completedSessions}", Modifier.weight(1f))
-                StatBlock("Active days", "${week.activeDays} / 7", Modifier.weight(1f))
-            }
         }
     }
 }
@@ -394,33 +383,21 @@ private fun DayCell(day: DayActivity) {
             Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .background(
-                    when {
-                        day.exercised -> Teal
-                        day.isFuture -> Color.Transparent
-                        else -> TealLight
-                    },
-                ),
+                .background(if (day.isFuture) Color.Transparent else TealLight),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                if (day.exercised) "✓" else "${day.date.dayOfMonth}",
-                color = when {
-                    day.exercised -> Color.White
-                    day.isFuture -> StatusGrey
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                "${day.date.dayOfMonth}",
+                color = if (day.isFuture) StatusGrey else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (day.isToday) FontWeight.Bold else FontWeight.Normal,
             )
         }
+        // Small teal checkmark only on days with at least one completed session (from saved data).
+        Box(Modifier.height(18.dp), contentAlignment = Alignment.Center) {
+            if (day.exercised) {
+                Text("✓", color = Teal, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+            }
+        }
         Box(Modifier.height(4.dp).size(width = 16.dp, height = 4.dp).clip(CircleShape).background(if (day.isToday) Orange else Color.Transparent))
-    }
-}
-
-@Composable
-private fun StatBlock(label: String, value: String, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(TealLight).padding(12.dp)) {
-        Text(value, style = MaterialTheme.typography.headlineSmall, color = Teal)
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

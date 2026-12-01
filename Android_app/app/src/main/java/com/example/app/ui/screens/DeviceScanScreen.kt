@@ -28,6 +28,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.app.ble.BleDevice
 import com.example.app.ui.components.PrimaryButton
+import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.components.ScreenTitle
 import com.example.app.ui.components.WearableStatusCard
 import com.example.app.ui.theme.Orange
@@ -67,7 +70,6 @@ private val blePermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
 fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-    var showAll by rememberSaveable { mutableStateOf(false) }
     var hasScanned by rememberSaveable { mutableStateOf(false) }
     var connectRequested by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
@@ -109,6 +111,38 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
     }
     DisposableEffect(Unit) { onDispose { viewModel.stopScan() } }
 
+    DeviceScanContent(
+        state = state,
+        bluetoothSupported = viewModel.isBluetoothSupported,
+        permissionDenied = permissionDenied,
+        hasScanned = hasScanned,
+        onBack = onBack,
+        onScan = ::onScanClick,
+        onStopScan = viewModel::stopScan,
+        onGrantPermission = { requestPermissions.launch(blePermissions) },
+        onEnableBluetooth = { enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) },
+        onConnect = { device ->
+            connectRequested = true
+            viewModel.connect(device)
+        },
+    )
+}
+
+/** Draws the scan screen from [state]; no Bluetooth or ViewModel needed (used by previews). */
+@Composable
+internal fun DeviceScanContent(
+    state: WearableUiState,
+    bluetoothSupported: Boolean,
+    permissionDenied: Boolean,
+    hasScanned: Boolean,
+    onBack: () -> Unit,
+    onScan: () -> Unit,
+    onStopScan: () -> Unit,
+    onGrantPermission: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+    onConnect: (BleDevice) -> Unit,
+) {
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val shown = if (showAll) state.devices else state.devices.filter { it.isGetms }
     val rebandCount = state.devices.count { it.isGetms }
 
@@ -117,25 +151,28 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) {
-                Text("‹ Back", color = Teal, style = MaterialTheme.typography.titleMedium)
+            // Same back arrow + title row as every other page (PairingPage).
+            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    Icon(ReBandIcons.Back, contentDescription = "Back", tint = Teal)
+                }
+                ScreenTitle("Connect Wearable")
             }
-            ScreenTitle("Connect Wearable")
             Text(
-                "Turn on your ReBand wearable and keep it close to your phone.",
+                "Turn on your ReBand and keep it near your phone.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        item { WearableStatusCard(state) }
+        item { WearableStatusCard(state, simple = true) }
 
-        if (!viewModel.isBluetoothSupported) {
+        if (!bluetoothSupported) {
             item { Notice("This phone does not support Bluetooth Low Energy.") }
         }
         if (permissionDenied) {
             item {
                 Notice("Bluetooth permission was denied. ReBand needs it to find and connect to your wearable.") {
-                    TextButton(onClick = { requestPermissions.launch(blePermissions) }) {
+                    TextButton(onClick = onGrantPermission) {
                         Text("Grant permission", color = Teal)
                     }
                 }
@@ -144,7 +181,7 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
         if (state.status == WearableStatus.BluetoothOff) {
             item {
                 Notice("Bluetooth is turned off.") {
-                    TextButton(onClick = { enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }) {
+                    TextButton(onClick = onEnableBluetooth) {
                         Text("Turn on Bluetooth", color = Teal)
                     }
                 }
@@ -154,7 +191,7 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
         item {
             if (state.isScanning) {
                 OutlinedButton(
-                    onClick = viewModel::stopScan,
+                    onClick = onStopScan,
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.5.dp, Orange),
@@ -165,8 +202,8 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
             } else {
                 PrimaryButton(
                     "Scan for Devices",
-                    onClick = ::onScanClick,
-                    enabled = viewModel.isBluetoothSupported && state.status != WearableStatus.Connecting,
+                    onClick = onScan,
+                    enabled = bluetoothSupported && state.status != WearableStatus.Connecting,
                 )
             }
         }
@@ -204,10 +241,7 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
             DeviceRow(
                 device = device,
                 connecting = state.status == WearableStatus.Connecting,
-                onConnect = {
-                    connectRequested = true
-                    viewModel.connect(device)
-                },
+                onConnect = { onConnect(device) },
             )
         }
         item { Spacer(Modifier.height(16.dp)) }
@@ -218,28 +252,14 @@ fun DeviceScanScreen(viewModel: WearableViewModel, onBack: () -> Unit) {
 private fun DeviceRow(device: BleDevice, connecting: Boolean, onConnect: () -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (device.isGetms) TealLight else MaterialTheme.colorScheme.surface,
-        ),
-        border = if (device.isGetms) BorderStroke(1.5.dp, Teal) else null,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(device.name, style = MaterialTheme.typography.titleMedium)
-                    if (device.isGetms) {
-                        Text(
-                            "ReBand",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Teal)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
+                Text(device.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Signal: ${device.rssi} dBm (${signalLabel(device.rssi)}) · ${device.address}",
+                    "Signal: ${signalLabel(device.rssi)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

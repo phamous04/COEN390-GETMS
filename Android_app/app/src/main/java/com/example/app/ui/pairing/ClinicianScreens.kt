@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -49,9 +51,9 @@ import com.example.app.ui.components.IconBadge
 import com.example.app.ui.components.PrimaryButton
 import com.example.app.ui.components.ReBandCard
 import com.example.app.ui.components.ReBandIcons
+import com.example.app.ui.components.ReBandLogo
 import com.example.app.ui.theme.Orange
 import com.example.app.ui.theme.Teal
-import com.example.app.ui.theme.TealDark
 import kotlinx.coroutines.launch
 
 // Screen A — Clinician dashboard
@@ -67,27 +69,29 @@ fun ClinicianDashboardScreen(
     activity: Map<String, PatientActivity> = emptyMap(),
 ) {
     val state by viewModel.state.collectAsState()
-    var removing by remember { mutableStateOf<AssignedPatient?>(null) }
 
-    PairingPage("Clinician dashboard") {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(Brush.linearGradient(listOf(Teal, TealDark)))
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(account.fullName ?: "Welcome", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-            account.email?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f)) }
-            Text("Verified clinician", style = MaterialTheme.typography.labelLarge, color = Color.White)
-        }
-        if (account.fullName.isNullOrBlank()) {
-            MessageBanner("Add your name so patients can recognise you before they share their progress.", isError = false)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        ReBandLogo()
+        val name = account.fullName?.trim().orEmpty()
+        Text(
+            if (name.isNotEmpty()) "Welcome Back, $name!" else "Welcome Back!",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = Teal,
+        )
+        if (name.isEmpty()) {
+            MessageBanner("Add your name so patients can recognise you.", isError = false)
             OutlineAction("Add your name", Teal, onEditName, Modifier.fillMaxWidth())
         }
 
         state.message?.let { MessageBanner(it, isError = false, onDismiss = viewModel::clearMessage) }
+        state.actionError?.let { MessageBanner(it, isError = true, onDismiss = viewModel::clearMessage) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("Active patients", if (state.loading && state.patients.isEmpty()) "…" else state.patients.size.toString(), Modifier.weight(1f), onOpenPatients)
@@ -97,14 +101,14 @@ fun ClinicianDashboardScreen(
         NavCard(
             icon = ReBandIcons.Key,
             title = "My clinician code",
-            subtitle = state.code?.let { "Current code: ${it.display}" } ?: "Create a code to invite patients",
+            subtitle = state.code?.display ?: "Create a code to invite patients",
             onClick = onOpenCode,
         )
         if (state.requests.isNotEmpty()) {
             NavCard(
                 icon = ReBandIcons.PersonAdd,
                 title = "Reconnection requests",
-                subtitle = "${state.requests.size} waiting for your approval",
+                subtitle = "${state.requests.size} waiting",
                 onClick = onOpenRequests,
                 accent = Orange,
             )
@@ -116,16 +120,14 @@ fun ClinicianDashboardScreen(
             state.error != null -> ErrorBlock(state.error!!, viewModel::refresh)
             state.patients.isEmpty() -> EmptyState(
                 ReBandIcons.People,
-                "No connected patients yet",
-                "Share your clinician code with patients. They appear here once they confirm they want to share their progress with you.",
+                "No patients yet",
+                "Share your code. Patients appear here once they agree to share their progress.",
             ) { OutlineAction("Show my code", Teal, onOpenCode) }
             else -> state.patients.forEach { patient ->
-                PatientCard(patient, activity[patient.patientId], busy = patient.patientId in state.busyIds, onView = { onOpenPatient(patient.patientId) }, onRemove = { removing = patient })
+                PatientCard(patient, activity[patient.patientId]) { onOpenPatient(patient.patientId) }
             }
         }
     }
-
-    removing?.let { patient -> RemovePatientDialog(patient, onConfirm = { removing = null; viewModel.removePatient(patient) }, onDismiss = { removing = null }) }
 }
 
 @Composable
@@ -153,29 +155,19 @@ fun NavCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String
 }
 
 @Composable
-private fun PatientCard(patient: AssignedPatient, activity: PatientActivity?, busy: Boolean, onView: () -> Unit, onRemove: () -> Unit) {
-    ReBandCard {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Initial(patient.name)
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(patient.name, style = MaterialTheme.typography.titleMedium)
-                    patient.email?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Text(
-                        "Sharing since ${formatDate(patient.connectedSince)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "Last completed exercise: " + (activity?.lastCompletedAtMillis?.let { formatSessionDate(it) } ?: "none yet"),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+private fun PatientCard(patient: AssignedPatient, activity: PatientActivity?, onView: () -> Unit) {
+    ReBandCard(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onView)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Initial(patient.name)
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text(patient.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Last exercise: " + (activity?.lastCompletedAtMillis?.let { formatSessionDate(it) } ?: "none yet"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlineAction("View history", Teal, onView, Modifier.weight(1f), enabled = !busy)
-                OutlineAction("Remove", MaterialTheme.colorScheme.error, onRemove, Modifier.weight(1f), loading = busy)
-            }
+            Icon(ReBandIcons.ChevronRight, contentDescription = "View ${patient.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -188,7 +180,7 @@ private fun Initial(name: String) {
 }
 
 @Composable
-private fun RemovePatientDialog(patient: AssignedPatient, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun RemovePatientDialog(patient: AssignedPatient, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     ConfirmDialog(
         title = "Remove ${patient.name}?",
         text = "You will immediately lose access to ${patient.name}'s rehabilitation progress. Their exercise data stays in their account. " +
@@ -212,8 +204,7 @@ fun ClinicianCodeScreen(viewModel: ClinicianViewModel, onBack: (() -> Unit)?) {
 
     PairingPage("My clinician code", onBack = onBack) {
         Text(
-            "Share this code with your patients. The same code works for as many patients as you need. " +
-                "Entering it does not give you access: each patient must confirm that they want to share their progress with you.",
+            "Share this code with your patients. Each patient must agree before you can see their progress.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -236,7 +227,7 @@ fun ClinicianCodeScreen(viewModel: ClinicianViewModel, onBack: (() -> Unit)?) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Your active code", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Your code", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             code.display,
                             fontFamily = FontFamily.Monospace,
@@ -276,7 +267,7 @@ fun ClinicianCodeScreen(viewModel: ClinicianViewModel, onBack: (() -> Unit)?) {
                     loading = state.codeBusy,
                 )
                 Text(
-                    "Create a new code if this one was shared with someone it shouldn't have been. Connected patients stay connected.",
+                    "Use a new code if this one was shared by mistake. Connected patients stay connected.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -307,9 +298,8 @@ fun ConnectedPatientsScreen(
     activity: Map<String, PatientActivity> = emptyMap(),
 ) {
     val state by viewModel.state.collectAsState()
-    var removing by remember { mutableStateOf<AssignedPatient?>(null) }
 
-    PairingPage("Connected patients") {
+    PairingPage("Patients") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (state.loading && state.patients.isEmpty()) "Loading…" else "${state.patients.size} active " + if (state.patients.size == 1) "patient" else "patients",
@@ -319,21 +309,20 @@ fun ConnectedPatientsScreen(
             OutlineAction("Refresh", Teal, viewModel::refresh, loading = state.loading)
         }
         state.message?.let { MessageBanner(it, isError = false, onDismiss = viewModel::clearMessage) }
+        state.actionError?.let { MessageBanner(it, isError = true, onDismiss = viewModel::clearMessage) }
         when {
             state.loading && state.patients.isEmpty() -> LoadingBlock("Loading patients…")
             state.error != null -> ErrorBlock(state.error!!, viewModel::refresh)
             state.patients.isEmpty() -> EmptyState(
                 ReBandIcons.People,
-                "No connected patients",
-                "Patients appear here after they enter your code and confirm that they want to share their progress.",
+                "No patients yet",
+                "Patients appear here once they enter your code and agree to share their progress.",
             ) { OutlineAction("Show my code", Teal, onOpenCode) }
             else -> state.patients.forEach { patient ->
-                PatientCard(patient, activity[patient.patientId], busy = patient.patientId in state.busyIds, onView = { onOpenPatient(patient.patientId) }, onRemove = { removing = patient })
+                PatientCard(patient, activity[patient.patientId]) { onOpenPatient(patient.patientId) }
             }
         }
     }
-
-    removing?.let { patient -> RemovePatientDialog(patient, onConfirm = { removing = null; viewModel.removePatient(patient) }, onDismiss = { removing = null }) }
 }
 
 // Screen D — Pending reconnection requests
@@ -345,12 +334,12 @@ fun ReconnectionRequestsScreen(viewModel: ClinicianViewModel, onBack: () -> Unit
 
     PairingPage("Reconnection requests", onBack = onBack) {
         Text(
-            "These patients were removed from your list earlier and have asked to share their progress with you again. " +
-                "They gain nothing and you see nothing until you approve.",
+            "These patients were removed earlier and want to share their progress again. Nothing is shared until you approve.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         state.message?.let { MessageBanner(it, isError = false, onDismiss = viewModel::clearMessage) }
+        state.actionError?.let { MessageBanner(it, isError = true, onDismiss = viewModel::clearMessage) }
         when {
             state.loading && state.requests.isEmpty() -> LoadingBlock("Loading requests…")
             state.error != null -> ErrorBlock(state.error!!, viewModel::refresh)
@@ -367,7 +356,6 @@ fun ReconnectionRequestsScreen(viewModel: ClinicianViewModel, onBack: () -> Unit
                                 Text("Requested ${formatDate(request.requestedAt)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        StatusPill("Waiting for your approval", Orange)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlineAction("Reject", MaterialTheme.colorScheme.error, { rejecting = request }, Modifier.weight(1f), enabled = !busy)
                             OutlineAction("Approve", Teal, { approving = request }, Modifier.weight(1f), loading = busy)
@@ -413,10 +401,39 @@ fun PatientProgressScreen(
     var removing by remember { mutableStateOf<AssignedPatient?>(null) }
     LaunchedEffect(patientId) { viewModel.loadOverview(patientId) }
 
+    PatientProgressContent(
+        overview = state.overview,
+        busyIds = state.busyIds,
+        onBack = onBack,
+        onRetry = { viewModel.loadOverview(patientId) },
+        onRemove = { removing = it },
+        history = history,
+    )
+
+    removing?.let { patient ->
+        RemovePatientDialog(patient, onConfirm = {
+            removing = null
+            viewModel.removePatient(patient)
+            onRemoved(patient.patientId)
+            onBack()
+        }, onDismiss = { removing = null })
+    }
+}
+
+/** Draws one patient's page from [overview]; no ViewModel needed (used by previews). */
+@Composable
+internal fun PatientProgressContent(
+    overview: OverviewState,
+    busyIds: Set<String>,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onRemove: (AssignedPatient) -> Unit,
+    history: @Composable () -> Unit,
+) {
     PairingPage("Patient progress", onBack = onBack) {
-        when (val overview = state.overview) {
+        when (overview) {
             OverviewState.Loading -> LoadingBlock("Checking access…")
-            is OverviewState.Failed -> ErrorBlock(overview.message) { viewModel.loadOverview(patientId) }
+            is OverviewState.Failed -> ErrorBlock(overview.message, onRetry)
             OverviewState.NoAccess -> EmptyState(
                 ReBandIcons.People,
                 "No access to this patient",
@@ -439,40 +456,39 @@ fun PatientProgressScreen(
                 OutlineAction(
                     "Remove patient",
                     MaterialTheme.colorScheme.error,
-                    { removing = patient },
+                    { onRemove(patient) },
                     Modifier.fillMaxWidth(),
-                    loading = patient.patientId in state.busyIds,
+                    loading = patient.patientId in busyIds,
                 )
             }
         }
-    }
-
-    removing?.let { patient ->
-        RemovePatientDialog(patient, onConfirm = {
-            removing = null
-            viewModel.removePatient(patient)
-            onRemoved(patient.patientId)
-            onBack()
-        }, onDismiss = { removing = null })
     }
 }
 
 // Clinician account tab
 @Composable
-fun ClinicianAccountScreen(account: AccountInfo, busy: Boolean, onEditName: () -> Unit, onLogout: () -> Unit) {
+fun ClinicianAccountScreen(
+    account: AccountInfo,
+    busy: Boolean,
+    onEditName: () -> Unit,
+    onLogout: () -> Unit,
+    /** Why logging out failed, if it did. */
+    error: String? = null,
+) {
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
     PairingPage("Account") {
-        ReBandCard {
+        ReBandCard(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onEditName)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Initial(account.fullName ?: account.email ?: "?")
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(account.fullName ?: "No name set", style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                    Text(account.fullName ?: "Add your name", style = MaterialTheme.typography.titleMedium)
                     Text(account.email ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Verified clinician", style = MaterialTheme.typography.labelMedium, color = Teal)
                 }
-                StatusPill("Verified", Teal)
+                Icon(ReBandIcons.ChevronRight, contentDescription = "Edit name", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        NavCard(ReBandIcons.Person, "Your name", account.fullName ?: "Add the name patients will see", onEditName)
+        error?.let { MessageBanner(it, isError = true) }
         OutlineAction("Log out", MaterialTheme.colorScheme.error, { confirmLogout = true }, Modifier.fillMaxWidth(), loading = busy)
     }
     if (confirmLogout) {
@@ -489,13 +505,20 @@ fun ClinicianAccountScreen(account: AccountInfo, busy: Boolean, onEditName: () -
 
 /** Clinician account whose access an administrator turned off: no patient features. */
 @Composable
-fun PendingVerificationScreen(account: AccountInfo, busy: Boolean, onRefresh: () -> Unit, onEditName: () -> Unit, onLogout: () -> Unit) {
+fun PendingVerificationScreen(
+    account: AccountInfo,
+    busy: Boolean,
+    onRefresh: () -> Unit,
+    onEditName: () -> Unit,
+    onLogout: () -> Unit,
+    /** Why logging out failed, if it did. */
+    error: String? = null,
+) {
     PairingPage("Clinician access paused", topLevel = true) {
         EmptyState(
             ReBandIcons.Pending,
             "Clinician access is turned off",
-            "A ReBand administrator has turned off clinician access for this account, so you can't use your invitation code or view patient progress. " +
-                "Contact your ReBand administrator.",
+            "You can't use your code or view patients right now. Contact your ReBand administrator.",
         )
         ReBandCard {
             Column(Modifier.padding(16.dp)) {
@@ -503,7 +526,7 @@ fun PendingVerificationScreen(account: AccountInfo, busy: Boolean, onRefresh: ()
                 Text(account.email ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        StatusPill("Access paused", Orange)
+        error?.let { MessageBanner(it, isError = true) }
         OutlineAction("Check again", Teal, onRefresh, Modifier.fillMaxWidth())
         OutlineAction("Edit your name", Teal, onEditName, Modifier.fillMaxWidth())
         OutlineAction("Log out", MaterialTheme.colorScheme.error, onLogout, Modifier.fillMaxWidth(), loading = busy)
@@ -512,7 +535,14 @@ fun PendingVerificationScreen(account: AccountInfo, busy: Boolean, onRefresh: ()
 
 /** The backend account type could not be loaded (offline, or server not set up yet). */
 @Composable
-fun AccountLoadErrorScreen(message: String, onRetry: () -> Unit, onContinue: () -> Unit, onLogout: () -> Unit) {
+fun AccountLoadErrorScreen(
+    message: String,
+    onRetry: () -> Unit,
+    onContinue: () -> Unit,
+    onLogout: () -> Unit,
+    /** Why logging out failed, if it did. */
+    logoutError: String? = null,
+) {
     PairingPage("Couldn't load your account", topLevel = true) {
         MessageBanner(message, isError = true)
         Text(
@@ -522,6 +552,7 @@ fun AccountLoadErrorScreen(message: String, onRetry: () -> Unit, onContinue: () 
         )
         PrimaryButton("Try again", onClick = onRetry)
         OutlineAction("Continue to exercises", Teal, onContinue, Modifier.fillMaxWidth())
+        logoutError?.let { MessageBanner(it, isError = true) }
         OutlineAction("Log out", MaterialTheme.colorScheme.error, onLogout, Modifier.fillMaxWidth())
     }
 }

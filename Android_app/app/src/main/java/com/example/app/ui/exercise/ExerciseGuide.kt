@@ -189,13 +189,13 @@ private fun PageDots(current: Int, count: Int) {
 
 /** Before the healthy-arm calibration: how to put the ReBand on that arm. */
 @Composable
-internal fun PlacementStep(state: ExerciseUiState, vm: ExerciseViewModel, pager: PagerState) {
+internal fun PlacementStep(state: ExerciseUiState, actions: ExerciseActions, pager: PagerState) {
     val arm = placementArm(state.step, state.exercisingArm) ?: return
     Text(
         "Put the ReBand on your healthy arm (${arm.label.lowercase()}) first. It is measured once, as your reference.",
         style = MaterialTheme.typography.bodyLarge,
     )
-    PlacementGuide(arm, pager, onDone = vm::confirmPlacement)
+    PlacementGuide(arm, pager, onDone = actions.confirmPlacement)
 }
 
 // ---- Curl tutorial -----------------------------------------------------------------------------
@@ -242,7 +242,7 @@ internal fun CurlAnimation(arm: Arm, frame: Dp, modifier: Modifier = Modifier) {
 
 /** After the healthy-arm calibration: what one curl looks like, before the reference curl is recorded. */
 @Composable
-internal fun TutorialStep(state: ExerciseUiState, vm: ExerciseViewModel) {
+internal fun TutorialStep(state: ExerciseUiState, actions: ExerciseActions) {
     val arm = state.referenceArm ?: return
     MessageBanner("Healthy arm calibrated. Here is the movement.", isError = false)
     ReBandCard {
@@ -255,6 +255,6 @@ internal fun TutorialStep(state: ExerciseUiState, vm: ExerciseViewModel) {
             Text(CURL_CAPTION, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         }
     }
-    PrimaryButton("I'm ready", onClick = vm::confirmTutorial, height = 64.dp)
-    OutlineAction("Calibrate healthy arm again", Teal, vm::restartCalibration, Modifier.fillMaxWidth())
+    PrimaryButton("I'm ready", onClick = actions.confirmTutorial, height = 64.dp)
+    OutlineAction("Calibrate healthy arm again", Teal, actions.restartCalibration, Modifier.fillMaxWidth())
 }

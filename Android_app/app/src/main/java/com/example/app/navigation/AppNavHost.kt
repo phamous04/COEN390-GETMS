@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
@@ -101,6 +102,14 @@ object Routes {
     fun clinicianSession(patientId: String, sessionId: String) = "clinician/patient/$patientId/session/$sessionId"
 }
 
+/**
+ * Back from a screen's own buttons. A second quick tap still reaches the screen that is closing;
+ * popping the start screen as well would leave the app blank.
+ */
+private fun NavController.goBack() {
+    if (previousBackStackEntry != null) popBackStack()
+}
+
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
@@ -138,6 +147,7 @@ private fun SignedInRoot(email: String?, userId: String?, authenticated: Boolean
     val accountViewModel: AccountViewModel = viewModel(key = "account-$email")
     val accountState by accountViewModel.state.collectAsState()
     val busy by authViewModel.busy.collectAsState()
+    val logoutError by authViewModel.error.collectAsState()
     val savingName by accountViewModel.savingName.collectAsState()
     val nameError by accountViewModel.nameError.collectAsState()
     val expectedRole by authViewModel.expectedRole.collectAsState()
@@ -169,6 +179,7 @@ private fun SignedInRoot(email: String?, userId: String?, authenticated: Boolean
                     onRetry = accountViewModel::load,
                     onContinue = { continueWithoutAccount = true },
                     onLogout = authViewModel::signOut,
+                    logoutError = logoutError,
                 )
             }
         is AccountState.Ready -> {
@@ -212,6 +223,7 @@ private fun SignedInContent(
     busy: Boolean,
     onEditName: () -> Unit,
 ) {
+    val logoutError by authViewModel.error.collectAsState()
     when (state.account.role) {
         AccountRole.Patient -> MainNavHost(email, userId, authViewModel, state.account, onEditName)
         AccountRole.VerifiedClinician -> ClinicianNavHost(state.account, authViewModel, onEditName)
@@ -221,6 +233,7 @@ private fun SignedInContent(
             onRefresh = accountViewModel::load,
             onEditName = onEditName,
             onLogout = authViewModel::signOut,
+            error = logoutError,
         )
     }
 }
@@ -233,7 +246,7 @@ private fun AuthNavHost(authViewModel: AuthViewModel) {
             LoginScreen(authViewModel, onCreateAccount = { nav.navigate(Routes.SIGNUP) })
         }
         composable(Routes.SIGNUP) {
-            SignUpScreen(authViewModel, onBackToLogin = { nav.popBackStack() })
+            SignUpScreen(authViewModel, onBackToLogin = { nav.goBack() })
         }
     }
 }
@@ -318,7 +331,7 @@ private fun MainNavHost(
         NavHost(navController = nav, startDestination = Routes.HOME, modifier = Modifier.padding(padding)) {
             composable(Routes.HOME) {
                 HomeScreen(
-                    email,
+                    fullName = account?.fullName,
                     wearable = wearable,
                     weekly = weekly,
                     onConnectWearable = { nav.navigate(Routes.DEVICES) },
@@ -352,7 +365,7 @@ private fun MainNavHost(
                 val sessionId = entry.arguments?.getString("sessionId").orEmpty()
                 val flow = remember(sessionId, patientId) { history.session(sessionId) }
                 val previous = remember(sessionId, patientId) { history.previousSession(sessionId) }
-                PatientSessionReviewScreen(flow, previous, onBack = { nav.popBackStack() })
+                PatientSessionReviewScreen(flow, previous, onBack = { nav.goBack() })
             }
             composable(Routes.EXERCISE_FLOW) {
                 ExerciseFlowScreen(
@@ -360,7 +373,7 @@ private fun MainNavHost(
                     savedSession = history::session,
                     previousSession = history::previousSession,
                     onConnectWearable = { nav.navigate(Routes.DEVICES) },
-                    onExit = { nav.popBackStack() },
+                    onExit = { nav.goBack() },
                 )
             }
             composable(Routes.SETTINGS) {
@@ -384,13 +397,13 @@ private fun MainNavHost(
                     },
                 )
             }
-            composable(Routes.DEVICES) { DeviceScanScreen(wearableViewModel, onBack = { nav.popBackStack() }) }
-            composable(Routes.SENSOR) { BleSensorScreen(onBack = { nav.popBackStack() }) }
+            composable(Routes.DEVICES) { DeviceScanScreen(wearableViewModel, onBack = { nav.goBack() }) }
+            composable(Routes.SENSOR) { BleSensorScreen(onBack = { nav.goBack() }) }
             composable(Routes.MY_CLINICIAN) {
                 LaunchedEffect(Unit) { pairing.refresh() }
                 MyClinicianScreen(
                     pairing,
-                    onBack = { nav.popBackStack() },
+                    onBack = { nav.goBack() },
                     onLinkClinician = {
                         pairing.startLinking()
                         nav.navigate(Routes.ENTER_CLINICIAN_CODE)
@@ -400,14 +413,14 @@ private fun MainNavHost(
             composable(Routes.ENTER_CLINICIAN_CODE) {
                 EnterClinicianCodeScreen(
                     pairing,
-                    onBack = { nav.popBackStack() },
+                    onBack = { nav.goBack() },
                     onFound = { nav.navigate(Routes.CONFIRM_CLINICIAN) },
                 )
             }
             composable(Routes.CONFIRM_CLINICIAN) {
                 ConfirmClinicianScreen(
                     pairing,
-                    onCancel = { nav.popBackStack() },
+                    onCancel = { nav.goBack() },
                     onDone = { nav.popBackStack(Routes.MY_CLINICIAN, inclusive = false) },
                 )
             }
@@ -485,11 +498,12 @@ private fun ClinicianNavHost(account: AccountInfo, authViewModel: AuthViewModel,
                 ClinicianCodeScreen(clinician, onBack = null)
             }
             composable(Routes.CLINICIAN_ACCOUNT) {
-                ClinicianAccountScreen(account, busy = busy, onEditName = onEditName, onLogout = authViewModel::signOut)
+                val logoutError by authViewModel.error.collectAsState()
+                ClinicianAccountScreen(account, busy = busy, onEditName = onEditName, onLogout = authViewModel::signOut, error = logoutError)
             }
             composable(Routes.CLINICIAN_REQUESTS) {
                 LaunchedEffect(Unit) { clinician.refresh() }
-                ReconnectionRequestsScreen(clinician, onBack = { nav.popBackStack() })
+                ReconnectionRequestsScreen(clinician, onBack = { nav.goBack() })
             }
             composable(
                 Routes.CLINICIAN_PATIENT,
@@ -500,7 +514,7 @@ private fun ClinicianNavHost(account: AccountInfo, authViewModel: AuthViewModel,
                 PatientProgressScreen(
                     patientId = patientId,
                     viewModel = clinician,
-                    onBack = { nav.popBackStack() },
+                    onBack = { nav.goBack() },
                     history = {
                         ClinicianPatientHistory(
                             clinicianHistory,
@@ -522,7 +536,7 @@ private fun ClinicianNavHost(account: AccountInfo, authViewModel: AuthViewModel,
                 val sessionId = entry.arguments?.getString("sessionId").orEmpty()
                 // Re-checked with the server on open, so revoked access shows nothing.
                 LaunchedEffect(patientId, sessionId) { clinicianHistory.loadPatient(patientId) }
-                ClinicianSessionDetail(clinicianHistory, patientId, sessionId, onBack = { nav.popBackStack() })
+                ClinicianSessionDetail(clinicianHistory, patientId, sessionId, onBack = { nav.goBack() })
             }
         }
     }
