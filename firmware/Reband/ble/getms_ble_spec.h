@@ -62,8 +62,8 @@
 
 #define GETMS_ERR_ADC_UNCALIBRATED (1u << 0) // ADC eFuse calibration missing, mV values approximate
 #define GETMS_ERR_MTU_TOO_SMALL    (1u << 1) // last START refused because MTU was too small
-#define GETMS_ERR_IMU1_MISSING     (1u << 2) // upper-arm IMU (0x69) not answering
-#define GETMS_ERR_IMU2_MISSING     (1u << 3) // forearm IMU (0x68) not answering
+#define GETMS_ERR_IMU1_MISSING     (1u << 2) // upper-arm IMU (0x68) not answering
+#define GETMS_ERR_IMU2_MISSING     (1u << 3) // forearm IMU (0x69) not answering
 
 #define GETMS_ERROR_NONE             0
 #define GETMS_ERROR_INVALID_COMMAND  1 // unknown opcode, bad length or bad parameter

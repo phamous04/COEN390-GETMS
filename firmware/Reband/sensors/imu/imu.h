@@ -7,8 +7,8 @@
 // Two MPU-6050 on one I2C bus (pins, rate and ranges in reband_config.h).
 
 typedef enum {
-    IMU_UPPER = 0, // upper arm, 0x69, "IMU 1"
-    IMU_FORE = 1,  // forearm,   0x68, "IMU 2"
+    IMU_UPPER = 0, // upper arm, 0x68, "IMU 1"
+    IMU_FORE = 1,  // forearm,   0x69, "IMU 2"
     IMU_COUNT = 2,
 } imu_id_t;
 

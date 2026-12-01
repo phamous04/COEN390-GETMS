@@ -8,7 +8,7 @@ _Reviewed against `main` @ `d1488ba`. All feature branches are merged into `main
 
 | Area | Implemented | Where |
 |---|---|---|
-| Firmware | 2 IMUs (upper arm 0x69, forearm 0x68) + MyoWare EMG (ch A). Calibration, rep detection and form checks run **on the device**. BLE GATT server. Recording continues if BLE drops, with the last 32 reps replayable | `firmware/Reband/` (`exercise/session.c`, `reps.c`, `motion.c`), protocol in `firmware/Reband/BLE_PROTOCOL.md` |
+| Firmware | 2 IMUs (upper arm 0x68, forearm 0x69) + MyoWare EMG (ch A). Calibration, rep detection and form checks run **on the device**. BLE GATT server. Recording continues if BLE drops, with the last 32 reps replayable | `firmware/Reband/` (`exercise/session.c`, `reps.c`, `motion.c`), protocol in `firmware/Reband/BLE_PROTOCOL.md` |
 | BLE (app) | App-wide `BleManager` singleton: scan/connect, MTU, Status / Rep Event / EMG notifications, CALIBRATE / START / STOP / GET_STATE / GET_REPS | `ble/` |
 | Exercise flow | Choose the exercising arm → calibrate the healthy arm (relax / curl / MVC) → one reference curl → review → switch arm → calibrate the exercising arm → one set (firmware `TARGET_REPS = 5`) → save → summary | `ui/exercise/ExerciseViewModel.kt`, `ExerciseFlowScreen.kt` |
 | Metrics | Per rep from the firmware: ROM, duration, peak / mean %MVC, twist / swing / plane deviation, clean + quality flags. Healthy-vs-exercising comparison table | `data/SessionMetrics.kt`, `ui/history/SessionViews.kt` |

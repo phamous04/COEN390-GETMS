@@ -38,7 +38,7 @@ During a capture, `cal_active` holds the step being captured. Calibration is the
 | Off | Type | Field |
 |---|---|---|
 | 0 | u8 | state: 0 idle, 1 calibrating, 2 ready, 3 recording, 4 stopped, 5 error |
-| 1 | u8 | error_flags: b0 ADC uncalibrated, b1 MTU too small, b2 IMU 1 (upper arm, 0x69) missing, b3 IMU 2 (forearm, 0x68) missing |
+| 1 | u8 | error_flags: b0 ADC uncalibrated, b1 MTU too small, b2 IMU 1 (upper arm, 0x68) missing, b3 IMU 2 (forearm, 0x69) missing |
 | 2 | u16 | fw_version (major << 8 \| minor) |
 | 4 | u8 | error_code: 0 none, 1 invalid command, 2 invalid state, 3 IMU 1 missing, 4 IMU 2 missing, 5 IMU read failed, 6 cal: arm moved, 7 cal: ROM too small, 8 cal: MVC too low, 9 MTU too small |
 | 5 | u8 | cal_active: step being captured, 0 = none |

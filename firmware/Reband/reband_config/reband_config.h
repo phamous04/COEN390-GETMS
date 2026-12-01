@@ -17,14 +17,14 @@
 #define STANDALONE_RETRY_S 5  // pause before retrying a failed calibration
 
 // ---- IMUs: two MPU-6050 on one I2C bus --------------------------------------------
-// "IMU 1" = upper arm (AD0 high), "IMU 2" = forearm (AD0 low) in serial messages.
+// "IMU 1" = upper arm (AD0 low), "IMU 2" = forearm (AD0 high) in serial messages.
 #define IMU_I2C_PORT       0
 #define IMU_I2C_SDA_GPIO   21
 #define IMU_I2C_SCL_GPIO   22
 #define IMU_I2C_FREQ_HZ    100000 // 400000 also fits; 100 kHz is more tolerant of long wires (both reads ~3 ms)
 #define IMU_I2C_TIMEOUT_MS 20     // the driver waits in FreeRTOS ticks (10 ms here): must be >= 2 ticks, never < 1 tick
-#define IMU_ADDR_UPPER     0x69 // AD0 wired to 3V3
-#define IMU_ADDR_FORE      0x68 // AD0 not connected (or GND)
+#define IMU_ADDR_UPPER     0x68 // AD0 not connected (or GND)
+#define IMU_ADDR_FORE      0x69 // AD0 wired to 3V3
 
 #define IMU_ACCEL_FS_SEL   1   // 0..3 = ±2/4/8/16 g    -> ±4 g
 #define IMU_GYRO_FS_SEL    1   // 0..3 = ±250/500/1000/2000 °/s -> ±500 °/s
