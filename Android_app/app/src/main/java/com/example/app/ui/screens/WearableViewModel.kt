@@ -7,6 +7,8 @@ import com.example.app.ble.BleDevice
 import com.example.app.ble.BleManager
 import com.example.app.ble.ConnectionState
 import com.example.app.ble.DeviceStatus
+import com.example.app.ble.SignalQuality
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -21,9 +23,16 @@ data class WearableUiState(
     val devices: List<BleDevice> = emptyList(),
     val isScanning: Boolean = false,
     val deviceStatus: DeviceStatus? = null,
+    /** As reported by the connected wearable; null when it reports none. */
+    val batteryPercent: Int? = null,
+    /** Of the muscle signal, not of Bluetooth. */
+    val signal: SignalQuality = SignalQuality.UNAVAILABLE,
 ) {
     /** Start Exercise needs a connected wearable whose GETMS service has been validated. */
     val canStartExercise: Boolean get() = status == WearableStatus.Connected
+
+    /** It was connected, or the last attempt failed. */
+    val needsReconnect: Boolean get() = status == WearableStatus.Lost || status == WearableStatus.Failed
 }
 
 /** UI view of the shared [BleManager]; every instance reflects the same single connection. */
@@ -36,7 +45,7 @@ class WearableViewModel(app: Application) : AndroidViewModel(app) {
         Connection(state, ready, lost, enabled, scanning)
     }
 
-    val uiState: StateFlow<WearableUiState> = combine(
+    private val link: Flow<WearableUiState> = combine(
         connection, ble.connectedDeviceName, ble.lastError, ble.scannedDevices, ble.deviceStatus,
     ) { c, name, error, devices, deviceStatus ->
         val status = when {
@@ -57,6 +66,11 @@ class WearableViewModel(app: Application) : AndroidViewModel(app) {
             isScanning = c.scanning,
             deviceStatus = if (status == WearableStatus.Connected) deviceStatus else null,
         )
+    }
+
+    val uiState: StateFlow<WearableUiState> = combine(link, ble.batteryPercent, ble.emgClipped) { state, battery, clipped ->
+        if (state.status != WearableStatus.Connected) state
+        else state.copy(batteryPercent = battery, signal = SignalQuality.of(state.deviceStatus, clipped))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WearableUiState())
 
     val isBluetoothSupported get() = ble.isBluetoothSupported

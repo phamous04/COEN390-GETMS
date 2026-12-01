@@ -8,6 +8,7 @@ import com.example.app.RecordingApplication
 import com.example.app.SESSION_INITIALIZATION_WAIT_MS
 import com.example.app.data.ExerciseSessionRepository
 import com.example.app.data.HealthyArmRepository
+import com.example.app.data.RehabPlanRepository
 import com.example.app.data.remote.AccountRepository
 import com.example.app.data.remote.SupabaseProvider
 import io.github.jan.supabase.auth.status.SessionStatus
@@ -154,6 +155,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
             // kept per owner as well (they are never reassigned to another account).
             sessions.clearSyncedLocalCopies()
             healthyArm.clearSyncedLocalCopy()
+            RehabPlanRepository.get(getApplication()).clearLocalCopy()
         }
     }
 

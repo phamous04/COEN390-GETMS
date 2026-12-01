@@ -7,9 +7,11 @@ import android.system.Os
 import android.system.OsConstants
 import com.example.app.data.ExerciseSessionRepository
 import com.example.app.data.HealthyArmRepository
+import com.example.app.data.OnboardingRepository
 import com.example.app.data.RecordingManager
 import com.example.app.data.RecordingRepository
 import com.example.app.data.RecordingUploadWorker
+import com.example.app.data.RehabPlanRepository
 import com.example.app.data.SessionSyncCoordinator
 import com.example.app.data.SessionSyncWorker
 import com.example.app.data.local.AppDatabase
@@ -54,6 +56,10 @@ class RecordingServices(context: Context) {
         ExerciseSessionRepository.get(context),
         scope + Dispatchers.IO,
         syncReference = HealthyArmRepository.get(context)::syncPending,
+        syncPatientState = { patientId ->
+            val plans = RehabPlanRepository.get(context).refresh(patientId)
+            OnboardingRepository.get(context).sync(patientId) && plans
+        },
     ) {
         SessionSyncWorker.enqueue(context)
     }

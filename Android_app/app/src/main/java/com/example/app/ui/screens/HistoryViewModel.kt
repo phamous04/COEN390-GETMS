@@ -5,7 +5,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.app.RecordingApplication
 import com.example.app.data.ExerciseSessionRepository
+import com.example.app.data.GoalProgress
+import com.example.app.data.GoalState
+import com.example.app.data.PatientPlans
 import com.example.app.data.PatientReview
+import com.example.app.data.RehabPlanRepository
 import com.example.app.data.RestoreState
 import com.example.app.data.SessionSyncStatus
 import com.example.app.data.WeeklyActivity
@@ -23,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -47,6 +52,7 @@ import java.util.Locale
 class HistoryViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = ExerciseSessionRepository.get(app)
     private val sync = (app as RecordingApplication).recordings.sessionSync
+    private val planRepo = RehabPlanRepository.get(app)
     private val recordingDao = AppDatabase.get(app).recordingDao()
     private val patientId = MutableStateFlow<String?>(null)
 
@@ -82,8 +88,28 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** The clinician's plans of this account, as last loaded from the server. */
+    private val plans: StateFlow<PatientPlans?> = patientId
+        .flatMapLatest { id -> if (id == null) flowOf(null) else planRepo.observe(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** The week against the plan (or the default goal), and the streak. Follows every saved session. */
+    val goal: StateFlow<GoalState> = combine(history, restoreState, plans, today) { sessions, restore, plans, date ->
+        GoalState.of(sessions, restore, plans, date, ZoneId.systemDefault(), WeekFields.of(Locale.getDefault()).firstDayOfWeek)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GoalState.Loading)
+
+    /** Reps per session of the plan in force; null without one. */
+    val plannedReps: StateFlow<Int?> = plans
+        .map { it?.let { known -> GoalProgress.activePlan(known.plans)?.repsPerSession } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     fun bind(patientId: String) {
         this.patientId.value = patientId
+    }
+
+    /** Asks for the clinician's latest plan, e.g. whenever the dashboard is opened. */
+    fun refreshPlans() {
+        viewModelScope.launch { planRepo.refresh(patientId.filterNotNull().first()) }
     }
 
     /** Pull-to-refresh, Retry and "Sync now": load older sessions again, then upload what is waiting. */

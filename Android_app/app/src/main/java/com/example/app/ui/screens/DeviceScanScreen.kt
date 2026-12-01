@@ -259,7 +259,7 @@ private fun DeviceRow(device: BleDevice, connecting: Boolean, onConnect: () -> U
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(device.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Signal: ${signalLabel(device.rssi)}",
+                    "Bluetooth: ${signalLabel(device.rssi)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

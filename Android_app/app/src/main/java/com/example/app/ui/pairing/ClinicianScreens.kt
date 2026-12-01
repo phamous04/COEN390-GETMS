@@ -394,6 +394,7 @@ fun PatientProgressScreen(
     patientId: String,
     viewModel: ClinicianViewModel,
     onBack: () -> Unit,
+    plan: @Composable () -> Unit = {},
     history: @Composable () -> Unit = {},
     onRemoved: (String) -> Unit = {},
 ) {
@@ -407,6 +408,7 @@ fun PatientProgressScreen(
         onBack = onBack,
         onRetry = { viewModel.loadOverview(patientId) },
         onRemove = { removing = it },
+        plan = plan,
         history = history,
     )
 
@@ -428,6 +430,7 @@ internal fun PatientProgressContent(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onRemove: (AssignedPatient) -> Unit,
+    plan: @Composable () -> Unit = {},
     history: @Composable () -> Unit,
 ) {
     PairingPage("Patient progress", onBack = onBack) {
@@ -451,6 +454,7 @@ internal fun PatientProgressContent(
                         }
                     }
                 }
+                plan()
                 Text("Exercise history (read-only)", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 history()
                 OutlineAction(

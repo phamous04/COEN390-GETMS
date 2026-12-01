@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.app.ble.DeviceState
+import com.example.app.data.LiveActivation
+import com.example.app.data.RepFeedback
 import com.example.app.data.SessionMetrics
 import com.example.app.data.local.SessionWithReps
 import com.example.app.ui.components.PrimaryButton
@@ -55,6 +57,7 @@ import com.example.app.ui.theme.Teal
 import com.example.app.ui.theme.TealDark
 import com.example.app.ui.theme.TealLight
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -134,6 +137,8 @@ fun ExerciseFlowScreen(
         actions = actions,
         savedSession = savedSession,
         previousSession = previousSession,
+        activation = viewModel.activation,
+        emgClipped = viewModel.emgClipped,
         guidePager = guidePager,
         onBack = if (canGoBack) leave else null,
         onConnectWearable = onConnectWearable,
@@ -230,6 +235,9 @@ internal fun ExerciseFlowContent(
     actions: ExerciseActions,
     savedSession: (String) -> Flow<SessionWithReps?>,
     previousSession: (String) -> Flow<SessionWithReps?>,
+    /** Flows, so that only the activation bar is drawn again when they change. */
+    activation: StateFlow<LiveActivation>,
+    emgClipped: StateFlow<Boolean>,
     guidePager: PagerState,
     onBack: (() -> Unit)?,
     onConnectWearable: () -> Unit,
@@ -273,7 +281,7 @@ internal fun ExerciseFlowContent(
                 intro = "Exercising ${state.exercisingArm?.label?.lowercase()}",
             )
             FlowStep.READY -> ReadyStep(state, actions)
-            FlowStep.RECORDING, FlowStep.FINISHING -> RecordingStep(state, actions, onConnectWearable)
+            FlowStep.RECORDING, FlowStep.FINISHING -> RecordingStep(state, actions, activation, emgClipped, onConnectWearable)
             FlowStep.REST_BETWEEN_SETS -> RestStep(state, actions, onEndSession)
             FlowStep.SUMMARY -> SummaryStep(state, savedSession, previousSession, onDone)
         }
@@ -338,7 +346,10 @@ private fun SetupStep(state: ExerciseUiState, actions: ExerciseActions) {
         }
         is HealthyArmState.Saved -> {
             CenteredCurl(state.exercisingArm, frame = 200.dp)
-            Instruction("Exercise your ${healthy.arm.other.label.lowercase()}", exerciseSummary(INTRO_SETS, INTRO_REPS_PER_SET, INTRO_MINUTES))
+            Instruction(
+                "Exercise your ${healthy.arm.other.label.lowercase()}",
+                sessionSummary(state.plannedReps, state.deviceStatus?.targetReps ?: INTRO_REPS_PER_SET),
+            )
         }
         HealthyArmState.Missing -> {
             Instruction("Which arm are you exercising?")
@@ -479,7 +490,13 @@ private fun ReadyStep(state: ExerciseUiState, actions: ExerciseActions) {
 
 /** During a set: the rep to do now, one after the other. */
 @Composable
-private fun RecordingStep(state: ExerciseUiState, actions: ExerciseActions, onConnectWearable: () -> Unit) {
+private fun RecordingStep(
+    state: ExerciseUiState,
+    actions: ExerciseActions,
+    activation: StateFlow<LiveActivation>,
+    emgClipped: StateFlow<Boolean>,
+    onConnectWearable: () -> Unit,
+) {
     if (state.step == FlowStep.FINISHING) {
         LoadingBlock(state.waiting ?: "Saving…")
         return
@@ -498,12 +515,20 @@ private fun RecordingStep(state: ExerciseUiState, actions: ExerciseActions, onCo
     SetLabel(state.currentSet, state.setsPlanned)
     RepetitionCounter(state.repCount, state.targetReps)
     Instruction("Curl your arm")
-    FormTip(state.lastRepFlags)
+    RepFeedbackCard(remember(state.lastRep, state.referenceRep) { RepFeedback.of(state.lastRep, state.referenceRep) })
+    LiveActivationBar(activation, emgClipped)
     if (state.waiting != null) {
         Waiting(state)
     } else {
         OutlineAction("Stop", MaterialTheme.colorScheme.error, actions.stopRecording, Modifier.fillMaxWidth(), enabled = state.connected)
     }
+}
+
+@Composable
+private fun LiveActivationBar(activation: StateFlow<LiveActivation>, emgClipped: StateFlow<Boolean>) {
+    val level by activation.collectAsState()
+    val clipped by emgClipped.collectAsState()
+    ActivationBar(level, clipped)
 }
 
 /** Between two sets. "Start" only shows when the next set could not start by itself. */

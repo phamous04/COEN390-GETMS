@@ -48,6 +48,7 @@ timestamp prefix is the order). Every file is safe to re-run:
 6. [20261129000000_set_analysis.sql](./migrations/20261129000000_set_analysis.sql) (section 7, "Set analysis")
 7. [20261130000000_session_recordings.sql](./migrations/20261130000000_session_recordings.sql) (section 7, "Raw recordings")
 8. [20261201000000_healthy_arm_reference.sql](./migrations/20261201000000_healthy_arm_reference.sql) (section 7, "Healthy-arm reference")
+9. [20261202000000_rehab_plans_and_onboarding.sql](./migrations/20261202000000_rehab_plans_and_onboarding.sql) (section 7, "Rehabilitation plans")
 
 The app does not create or check any of this itself, so a skipped file only shows up as a feature failing at run
 time. Without file 3 the app cannot upload or restore exercise sessions: History still shows what is on the phone,
@@ -225,6 +226,25 @@ re-run, no existing row is changed). A patient measures the healthy arm once; ev
 Patients with earlier sessions are not asked to calibrate again: the app takes the reference of their latest session
 and saves it here. Without this file the app still works, but a new patient's reference only reaches another phone
 once a session with it has been uploaded.
+
+**Rehabilitation plans.** Then run
+[migrations/20261202000000_rehab_plans_and_onboarding.sql](./migrations/20261202000000_rehab_plans_and_onboarding.sql)
+(safe to re-run, no existing row is changed):
+
+- `rehab_plans`: every version of a patient's plan (sessions per week, reps per session, clinician, assignment,
+  `effective_from`). Rows are never updated or deleted, so a change never alters the goal of a past week. The weekly
+  repetition target is calculated, not stored. A plan ends when the assignment it was written under ends.
+- `save_rehab_plan(p_patient_id, p_sessions_per_week, p_reps_per_session)` is the only way to write one. It needs a
+  verified clinician with an **active** assignment, and accepts 1-14 sessions and 1-50 reps.
+  `get_rehab_plans(p_patient_id)` is for the patient and that clinician (`no_access` otherwise).
+- `patient_onboarding`, with `get_my_onboarding()` and `complete_my_onboarding()`: who has finished or skipped the
+  first-run walkthrough.
+- `exercise_sessions.planned_reps`: the reps a session was planned with. `save_exercise_session` is the same function
+  with this column added.
+
+Weekly progress and streaks are not stored. The app calculates them from the sessions and the dated plans. Without this
+file, patients get the default activity goal and clinicians see "Rehabilitation plans aren't set up on the server yet".
+Sessions uploaded before it is applied have no `planned_reps`.
 
 **Checking the rules** (SQL editor, replace the UUIDs). Each `set` simulates a signed-in user:
 

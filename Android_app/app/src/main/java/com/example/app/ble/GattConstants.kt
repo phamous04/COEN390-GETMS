@@ -12,6 +12,13 @@ object GattConstants {
     val CONTROL_CHAR_UUID: UUID = UUID.fromString("6e400004-0000-4000-8000-00805f9b34fb")
     val REP_CHAR_UUID: UUID = UUID.fromString("6e400005-0000-4000-8000-00805f9b34fb")
 
+    /**
+     * Standard Bluetooth Battery Service. The design document lists it as optional and the v0.2
+     * firmware does not have it; a firmware that adds it is shown without an app update.
+     */
+    val BATTERY_SERVICE_UUID: UUID = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
+    val BATTERY_LEVEL_CHAR_UUID: UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
+
     // Standard Client Characteristic Configuration Descriptor
     val CCCD_DESCRIPTOR_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 

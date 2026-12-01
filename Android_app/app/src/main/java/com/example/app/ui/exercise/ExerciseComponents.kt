@@ -1,5 +1,10 @@
 package com.example.app.ui.exercise
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,25 +22,37 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.app.ble.DeviceState
-import com.example.app.data.FormIssue
+import com.example.app.data.LiveActivation
+import com.example.app.data.RepFeedback
+import com.example.app.data.RepQuality
 import com.example.app.ui.components.ReBandCard
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.theme.Orange
 import com.example.app.ui.theme.StatusGrey
 import com.example.app.ui.theme.Teal
+import com.example.app.ui.theme.TealDark
 import com.example.app.ui.theme.TealLight
 
 /** Slim wearable status line ("Status: Ready"), same wording as the Home screen card. */
@@ -166,25 +183,104 @@ fun RepetitionCounter(count: Int, target: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** How to do the next rep: what the wearable flagged in the latest one, or the usual reminder. */
+/** The verdict on the latest rep, as an icon, a short label and one tip. Changes once per rep. */
 @Composable
-fun FormTip(lastRepFlags: Int?, modifier: Modifier = Modifier) {
-    val issue = lastRepFlags?.let(FormIssue::ofFlags)
+fun RepFeedbackCard(feedback: RepFeedback, modifier: Modifier = Modifier) {
+    val (icon, tint) = when (feedback.quality) {
+        RepQuality.GOOD -> ReBandIcons.CheckCircle to Teal
+        RepQuality.KEEP_GOING -> ReBandIcons.Repeat to Teal
+        RepQuality.SLOW_DOWN -> ReBandIcons.Speed to Orange
+        RepQuality.ADJUST -> ReBandIcons.Warning to Orange
+    }
+    val background by animateColorAsState(if (tint == Orange) Orange.copy(alpha = 0.12f) else TealLight, label = "feedback")
     Row(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(if (issue != null) Orange.copy(alpha = 0.12f) else TealLight)
+            .background(background)
             .padding(16.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Icon(ReBandIcons.Info, contentDescription = null, tint = if (issue != null) Orange else Teal, modifier = Modifier.size(24.dp))
-        Text(
-            issue?.advice ?: "Keep your elbow by your side. Lower slowly.",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.weight(1f),
-        )
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(40.dp))
+        Column(Modifier.weight(1f)) {
+            Text(feedback.quality.label, style = MaterialTheme.typography.titleLarge)
+            Text(feedback.tip, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+/** Right end of the activation bar. Anything above fills the bar and reads "150%+". */
+private const val ACTIVATION_BAR_MAX = 150
+
+/** The working muscle, live, against the healthy arm's reference curl (the marked 100%). */
+@Composable
+fun ActivationBar(activation: LiveActivation, clipped: Boolean, modifier: Modifier = Modifier) {
+    val percent = (activation as? LiveActivation.Level)?.percent
+    val value = when {
+        percent == null -> "—"
+        percent > ACTIVATION_BAR_MAX -> "$ACTIVATION_BAR_MAX%+"
+        else -> "$percent%"
+    }
+    val note = when {
+        activation == LiveActivation.NoReference -> "No healthy-arm value to compare with"
+        activation == LiveActivation.NoSignal -> "Waiting for the muscle signal…"
+        clipped -> "Check band placement"
+        else -> null
+    }
+    val fill by animateFloatAsState(
+        (percent ?: 0).coerceAtMost(ACTIVATION_BAR_MAX) / ACTIVATION_BAR_MAX.toFloat(),
+        tween(200, easing = LinearEasing),
+        label = "activation",
+    )
+    Column(
+        // Not a live region: it changes all the time.
+        modifier.fillMaxWidth().clearAndSetSemantics {
+            contentDescription = "Muscle activation. " +
+                (note ?: if (percent != null) "$value. Your healthy arm is 100%." else "")
+        },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Muscle activation", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TealDark)
+        }
+        if (activation != LiveActivation.NoReference) {
+            val measurer = rememberTextMeasurer()
+            val marker = MaterialTheme.colorScheme.onSurface
+            val label = measurer.measure("Healthy arm 100%", MaterialTheme.typography.bodyMedium.copy(color = marker))
+            Canvas(Modifier.fillMaxWidth().height(58.dp)) {
+                val top = 4.dp.toPx()
+                val bar = 24.dp.toPx()
+                val reference = size.width * 100f / ACTIVATION_BAR_MAX
+                val outline = Path().apply {
+                    addRoundRect(RoundRect(0f, top, size.width, top + bar, CornerRadius(bar / 2)))
+                }
+                clipPath(outline) {
+                    drawRect(StatusGrey.copy(alpha = 0.3f), Offset(0f, top), Size(size.width, bar))
+                    drawRect(Teal, Offset(0f, top), Size(size.width * fill, bar))
+                    if (size.width * fill > reference) {
+                        drawRect(TealDark, Offset(reference, top), Size(size.width * fill - reference, bar))
+                    }
+                }
+                drawLine(marker, Offset(reference, 0f), Offset(reference, 2 * top + bar), strokeWidth = 3.dp.toPx())
+                drawText(
+                    label,
+                    topLeft = Offset(
+                        (reference - label.size.width / 2f).coerceIn(0f, (size.width - label.size.width).coerceAtLeast(0f)),
+                        2 * top + bar,
+                    ),
+                )
+            }
+        }
+        note?.let {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (clipped && percent != null) {
+                    Icon(ReBandIcons.Warning, contentDescription = null, tint = Orange, modifier = Modifier.size(20.dp))
+                }
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }

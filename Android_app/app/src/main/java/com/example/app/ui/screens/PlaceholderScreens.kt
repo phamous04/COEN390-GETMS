@@ -20,10 +20,8 @@ import com.example.app.ui.components.PrimaryButton
 import com.example.app.ui.components.ReBandCard
 import com.example.app.ui.components.ReBandIcons
 import com.example.app.ui.components.ScreenTitle
-import com.example.app.ui.exercise.INTRO_MINUTES
 import com.example.app.ui.exercise.INTRO_REPS_PER_SET
-import com.example.app.ui.exercise.INTRO_SETS
-import com.example.app.ui.exercise.exerciseSummary
+import com.example.app.ui.exercise.sessionSummary
 import com.example.app.ui.theme.Teal
 
 @Composable
@@ -35,7 +33,15 @@ fun LoadingScreen() {
 
 /** Exercise selection. Bicep Curl is the only exercise the firmware supports. */
 @Composable
-fun ExercisesScreen(canStart: Boolean, onStartBicepCurl: () -> Unit, onConnectWearable: () -> Unit) {
+fun ExercisesScreen(
+    canStart: Boolean,
+    onStartBicepCurl: () -> Unit,
+    onConnectWearable: () -> Unit,
+    /** Reps per session of the clinician's plan; null without one. */
+    plannedReps: Int? = null,
+    /** Reps after which the connected wearable ends a set. */
+    setLength: Int = INTRO_REPS_PER_SET,
+) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -48,7 +54,7 @@ fun ExercisesScreen(canStart: Boolean, onStartBicepCurl: () -> Unit, onConnectWe
                     Column(Modifier.padding(start = 14.dp)) {
                         Text("Bicep Curl", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            exerciseSummary(INTRO_SETS, INTRO_REPS_PER_SET, INTRO_MINUTES).substringAfter(" · "),
+                            sessionSummary(plannedReps, setLength).substringAfter(" · "),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

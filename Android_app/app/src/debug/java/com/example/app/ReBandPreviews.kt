@@ -10,6 +10,7 @@ package com.example.app
  *   ExercisePreviews          exercise steps 01–08
  *   ExerciseSetPreviews       exercise steps 09–15 (sets, rest, summary)
  *   SessionReviewPreviews     the patient's session review
+ *   GoalPreviews              the walkthrough, the wearable guide and the clinician's plan
  *   WearablePreviews          finding and connecting a wearable
  *   MyClinicianPreviews       linking to a clinician
  *   ClinicianPreviews         the clinician's main screens
@@ -26,8 +27,10 @@ package com.example.app
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.example.app.ble.SignalQuality
 import com.example.app.data.RestoreState
 import com.example.app.data.local.RecordingEntity
+import com.example.app.data.local.RehabPlanEntity
 import com.example.app.data.local.SessionWithReps
 import com.example.app.ui.history.PatientHistoryScreen
 import com.example.app.ui.screens.ExercisesScreen
@@ -41,12 +44,14 @@ internal fun HomePreview(
     wearable: WearableUiState,
     sessions: List<SessionWithReps>,
     restore: RestoreState = RestoreState.Done,
+    plans: List<RehabPlanEntity> = emptyList(),
 ) = Screen {
     HomeScreen(
         fullName = name,
         wearable = wearable,
         history = sessions,
         restore = restore,
+        goal = sampleGoal(sessions, restore, plans),
         weekly = sampleWeek(sessions),
         onConnectWearable = {}, onStartExercise = {}, onRetryHistory = {},
     )
@@ -57,6 +62,15 @@ internal fun HomePreview(
 
 @Preview(name = "Home – Workouts this week, wearable ready", heightDp = 1000)
 @Composable fun HomeActiveWeek() = HomePreview("Sara", wearableReady, listOf(sampleSession(0), sampleSession(1), sampleSession(3)))
+
+@Preview(name = "Home – Clinician plan, goal reached, streak", heightDp = 1100)
+@Composable fun HomePlanReached() = HomePreview(
+    "Sara", wearableReady.copy(batteryPercent = 82, signal = SignalQuality.GOOD), sampleStreak, plans = listOf(samplePlan),
+)
+
+@Preview(name = "Home – Check band placement", heightDp = 1000)
+@Composable fun HomeCheckBand() =
+    HomePreview("Sara", wearableReady.copy(signal = SignalQuality.CHECK_PLACEMENT), listOf(sampleSession(0)), plans = listOf(samplePlan))
 
 @Preview(name = "Home – One session", heightDp = 1000)
 @Composable fun HomeOneSession() = HomePreview("Sara", wearableReady, listOf(sampleSession(0)))
@@ -69,6 +83,9 @@ internal fun HomePreview(
 
 @Preview(name = "Exercises – Wearable ready", heightDp = 800)
 @Composable fun ExercisesReady() = Screen { ExercisesScreen(canStart = true, {}, {}) }
+
+@Preview(name = "Exercises – Clinician plan of 12 reps", heightDp = 800)
+@Composable fun ExercisesPlan() = Screen { ExercisesScreen(canStart = true, {}, {}, plannedReps = 12) }
 
 @Preview(name = "Exercises – Wearable not connected", heightDp = 800)
 @Composable fun ExercisesNotConnected() = Screen { ExercisesScreen(canStart = false, {}, {}) }
@@ -108,7 +125,8 @@ internal fun SettingsPreview(
     SettingsScreen(
         email = "patient@example.com", busy = false, error = null, wearable = wearable, fullName = name,
         sessionsWaiting = waiting, syncing = syncing, syncError = syncError,
-        onSyncNow = {}, onEditName = {}, onOpenMyClinician = {}, onConnectWearable = {}, onDisconnectWearable = {}, onLogout = {},
+        onSyncNow = {}, onEditName = {}, onOpenMyClinician = {}, onConnectWearable = {}, onDisconnectWearable = {},
+        onOpenWearableGuide = {}, onLogout = {},
     )
 }
 

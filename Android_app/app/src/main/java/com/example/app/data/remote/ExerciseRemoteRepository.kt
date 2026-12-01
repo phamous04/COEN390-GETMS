@@ -56,8 +56,9 @@ internal suspend fun callRpc(function: String, params: JsonObject? = null): Json
 
 /**
  * Supabase side of exercise sessions. See supabase/migrations/20261118000000_exercise_sessions.sql,
- * 20261126000000_exercise_sets.sql (sets), 20261129000000_set_analysis.sql (set analysis) and
- * 20261130000000_session_recordings.sql (raw sensor files).
+ * 20261126000000_exercise_sets.sql (sets), 20261129000000_set_analysis.sql (set analysis),
+ * 20261130000000_session_recordings.sql (raw sensor files) and
+ * 20261202000000_rehab_plans_and_onboarding.sql (planned reps; ignored by a server without it).
  * The server takes the patient id from the session JWT; the app never sends it for writes.
  */
 class ExerciseRemoteRepository : ExerciseSessionRemote {
@@ -100,6 +101,7 @@ object ExerciseJson {
         put("target_reps", s.targetReps)
         put("sets_planned", s.setsPlanned)
         put("sets_completed", s.setsCompleted)
+        put("planned_reps", s.plannedReps)
         put("reference_captured_at", s.referenceCapturedAtMillis?.let(::iso))
         put("reference_rom_ref_deg_x10", s.referenceRomRefX10)
         put("reference_mvc_mv", s.referenceMvcMv)
@@ -189,6 +191,7 @@ object ExerciseJson {
                 // A server without the sets migration has neither field: such a session was one set.
                 setsPlanned = s.int("sets_planned") ?: 1,
                 setsCompleted = s.int("sets_completed") ?: if (status == SessionStatus.COMPLETED) 1 else 0,
+                plannedReps = s.int("planned_reps"),
                 referenceCapturedAtMillis = millis(s.string("reference_captured_at")),
                 referenceRomRefX10 = s.int("reference_rom_ref_deg_x10"),
                 referenceMvcMv = s.int("reference_mvc_mv"),

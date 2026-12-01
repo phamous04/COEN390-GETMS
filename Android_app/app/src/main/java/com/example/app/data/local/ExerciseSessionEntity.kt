@@ -72,6 +72,8 @@ data class ExerciseSessionEntity(
     @ColumnInfo(defaultValue = "1") val setsPlanned: Int = 1,
     /** Sets the device ended in STOPPED (Stop pressed or target reps) with at least one counted rep. */
     @ColumnInfo(defaultValue = "0") val setsCompleted: Int = 0,
+    /** Reps the clinician's plan asked for; null for a session without a plan (sets × target). */
+    val plannedReps: Int? = null,
 
     // Healthy-arm reference: calibration values from the Status characteristic (state READY)
     val referenceCapturedAtMillis: Long? = null,

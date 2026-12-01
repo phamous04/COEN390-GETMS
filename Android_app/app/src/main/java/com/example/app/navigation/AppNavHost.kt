@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -50,6 +51,11 @@ import com.example.app.ui.pairing.PatientClinicianViewModel
 import com.example.app.ui.pairing.PatientProgressScreen
 import com.example.app.ui.pairing.PendingVerificationScreen
 import com.example.app.ui.pairing.ReconnectionRequestsScreen
+import com.example.app.ui.pairing.RehabPlanSection
+import com.example.app.ui.onboarding.OnboardingScreen
+import com.example.app.ui.onboarding.OnboardingState
+import com.example.app.ui.onboarding.OnboardingViewModel
+import com.example.app.ui.onboarding.WearableGuideScreen
 import com.example.app.ui.screens.AuthState
 import com.example.app.ui.screens.AuthViewModel
 import com.example.app.ui.BleSensorScreen
@@ -58,6 +64,8 @@ import com.example.app.ui.screens.ExercisesScreen
 import com.example.app.ui.screens.HistoryViewModel
 import com.example.app.ui.exercise.ExerciseFlowScreen
 import com.example.app.ui.exercise.ExerciseViewModel
+import com.example.app.ui.exercise.HealthyArmState
+import com.example.app.ui.exercise.INTRO_REPS_PER_SET
 import com.example.app.ui.history.PatientHistoryScreen
 import com.example.app.ui.history.PatientSessionReviewScreen
 import com.example.app.ui.screens.HomeScreen
@@ -82,6 +90,9 @@ object Routes {
     const val SENSOR = "sensor"
     // Bicep Curl workflow: reference, calibration, recording, patient review.
     const val EXERCISE_FLOW = "exercise/bicep-curl"
+    // First-run walkthrough, and its wearable pages again from Settings.
+    const val ONBOARDING = "onboarding"
+    const val WEARABLE_GUIDE = "wearable-guide"
     const val SESSION = "history/session/{sessionId}"
     fun session(sessionId: String) = "history/session/$sessionId"
 
@@ -259,6 +270,20 @@ private fun MainNavHost(
     account: AccountInfo?,
     onEditName: () -> Unit,
 ) {
+    // Sessions are stored per patient; the id comes from the backend account, or from the auth
+    // session when the account type could not be loaded (also offline, from the saved session).
+    val patientId = account?.userId ?: userId
+    // Only for an account known to be a patient's. Decided before Home is drawn, so a new patient
+    // doesn't see it flash by first.
+    val onboarding: OnboardingViewModel = viewModel(key = "onboarding-$patientId")
+    val onboardingCheck by onboarding.state.collectAsState()
+    val onboardingState = if (account == null) OnboardingState.Hidden else onboardingCheck
+    LaunchedEffect(account?.userId) { account?.let { onboarding.bind(it.userId) } }
+    if (onboardingState == OnboardingState.Checking) {
+        LoadingScreen()
+        return
+    }
+
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
@@ -269,10 +294,8 @@ private fun MainNavHost(
     val wearable by wearableViewModel.uiState.collectAsState()
     val fullScreen = currentRoute in setOf(
         Routes.DEVICES, Routes.SENSOR, Routes.EXERCISE_FLOW, Routes.ENTER_CLINICIAN_CODE, Routes.CONFIRM_CLINICIAN,
+        Routes.ONBOARDING, Routes.WEARABLE_GUIDE,
     )
-    // Sessions are stored per patient; the id comes from the backend account, or from the auth
-    // session when the account type could not be loaded (also offline, from the saved session).
-    val patientId = account?.userId ?: userId
     // Activity-scoped so the flow survives a trip to the device scanner (e.g. to reconnect mid-set).
     val exercise: ExerciseViewModel = viewModel(key = "exercise-$patientId")
     val history: HistoryViewModel = viewModel(key = "history-$patientId")
@@ -284,6 +307,10 @@ private fun MainNavHost(
     }
     val historyList by history.history.collectAsState()
     val weekly by history.weekly.collectAsState()
+    val goal by history.goal.collectAsState()
+    val plannedReps by history.plannedReps.collectAsState()
+    val exerciseState by exercise.state.collectAsState()
+    val healthyArmSaved = exerciseState.healthyArm is HealthyArmState.Saved
     val sensorRecordings by history.recordings.collectAsState()
     val restoreState by history.restoreState.collectAsState()
     val refreshing by history.refreshing.collectAsState()
@@ -294,6 +321,14 @@ private fun MainNavHost(
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
             this.restoreState = true
+        }
+    }
+    // Once per app start, and never on top of something the patient has already opened.
+    var walkthroughOpened by rememberSaveable(patientId) { mutableStateOf(false) }
+    LaunchedEffect(onboardingState, currentRoute) {
+        if (onboardingState is OnboardingState.Show && !walkthroughOpened && currentRoute == Routes.HOME) {
+            walkthroughOpened = true
+            nav.navigate(Routes.ONBOARDING) { launchSingleTop = true }
         }
     }
     // Created here, outside the NavHost, so the My Clinician, Enter Code and Confirm screens share
@@ -330,11 +365,17 @@ private fun MainNavHost(
     ) { padding ->
         NavHost(navController = nav, startDestination = Routes.HOME, modifier = Modifier.padding(padding)) {
             composable(Routes.HOME) {
+                // Also when the app comes back to the front: the clinician may have changed the plan.
+                LifecycleResumeEffect(patientId) {
+                    history.refreshPlans()
+                    onPauseOrDispose {}
+                }
                 HomeScreen(
                     fullName = account?.fullName,
                     wearable = wearable,
                     history = historyList,
                     restore = restoreState,
+                    goal = goal,
                     weekly = weekly,
                     onConnectWearable = { nav.navigate(Routes.DEVICES) },
                     onStartExercise = startExercise,
@@ -346,6 +387,8 @@ private fun MainNavHost(
                     canStart = wearable.canStartExercise && patientId != null,
                     onStartBicepCurl = startExercise,
                     onConnectWearable = { nav.navigate(Routes.DEVICES) },
+                    plannedReps = plannedReps,
+                    setLength = wearable.deviceStatus?.targetReps ?: INTRO_REPS_PER_SET,
                 )
             }
             composable(Routes.HISTORY) {
@@ -392,10 +435,39 @@ private fun MainNavHost(
                     onOpenMyClinician = { nav.navigate(Routes.MY_CLINICIAN) },
                     onConnectWearable = { nav.navigate(Routes.DEVICES) },
                     onDisconnectWearable = wearableViewModel::disconnect,
+                    onOpenWearableGuide = { nav.navigate(Routes.WEARABLE_GUIDE) },
                     onLogout = {
                         wearableViewModel.disconnect()
                         authViewModel.signOut()
                     },
+                )
+            }
+            composable(Routes.ONBOARDING) {
+                // Where the patient left off when it opens; afterwards the screen keeps its own page.
+                val startPage = remember { (onboardingState as? OnboardingState.Show)?.page ?: 0 }
+                OnboardingScreen(
+                    startPage = startPage,
+                    wearable = wearable,
+                    healthyArmSaved = healthyArmSaved,
+                    onPageChange = onboarding::savePage,
+                    onConnectWearable = { nav.navigate(Routes.DEVICES) },
+                    onStartExercise = {
+                        onboarding.complete()
+                        nav.navigate(Routes.EXERCISE_FLOW) { popUpTo(Routes.ONBOARDING) { inclusive = true } }
+                    },
+                    onFinish = {
+                        onboarding.complete()
+                        nav.goBack()
+                    },
+                    onExit = { nav.goBack() },
+                )
+            }
+            composable(Routes.WEARABLE_GUIDE) {
+                WearableGuideScreen(
+                    wearable = wearable,
+                    healthyArmSaved = healthyArmSaved,
+                    onConnectWearable = { nav.navigate(Routes.DEVICES) },
+                    onExit = { nav.goBack() },
                 )
             }
             composable(Routes.DEVICES) { DeviceScanScreen(wearableViewModel, onBack = { nav.goBack() }) }
@@ -516,6 +588,7 @@ private fun ClinicianNavHost(account: AccountInfo, authViewModel: AuthViewModel,
                     patientId = patientId,
                     viewModel = clinician,
                     onBack = { nav.goBack() },
+                    plan = { RehabPlanSection(clinicianHistory, patientId) },
                     history = {
                         ClinicianPatientHistory(
                             clinicianHistory,

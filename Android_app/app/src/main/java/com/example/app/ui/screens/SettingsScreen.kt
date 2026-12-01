@@ -59,6 +59,7 @@ fun SettingsScreen(
     onOpenMyClinician: () -> Unit,
     onConnectWearable: () -> Unit,
     onDisconnectWearable: () -> Unit,
+    onOpenWearableGuide: () -> Unit,
     onLogout: () -> Unit,
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
@@ -106,10 +107,12 @@ fun SettingsScreen(
                         SmallActionButton("Rescan", Teal, Modifier.weight(1f), onConnectWearable)
                     }
                     WearableStatus.Connecting -> SmallActionButton("Cancel", MaterialTheme.colorScheme.error, Modifier.weight(1f), onDisconnectWearable)
-                    else -> SmallActionButton("Connect Wearable", Teal, Modifier.weight(1f), onConnectWearable)
+                    else -> SmallActionButton(if (wearable.needsReconnect) "Reconnect" else "Connect Wearable", Teal, Modifier.weight(1f), onConnectWearable)
                 }
             }
         }
+
+        NavCard(ReBandIcons.Info, "Wearable guide", "How to wear and connect it", onOpenWearableGuide)
 
         Text("Exercise history", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         ReBandCard {

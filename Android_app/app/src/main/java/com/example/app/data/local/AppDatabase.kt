@@ -18,6 +18,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *      `setsPlanned` / `setsCompleted` ([MIGRATION_3_4]).
  *  v5  set analysis: new table `exercise_set_analysis` ([MIGRATION_4_5]).
  *  v6  one healthy-arm reference per patient: new table `healthy_arm_references` ([MIGRATION_5_6]).
+ *  v7  clinician plans: new tables `rehab_plans` and `patient_state`, and the nullable
+ *      `exercise_sessions.plannedReps` ([MIGRATION_6_7]).
  * [MIGRATION_2_3] checks which v2 it is looking at, so every installed copy reaches the same v3
  * without losing rows.
  */
@@ -28,14 +30,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExerciseRepEntity::class,
         ExerciseSetAnalysisEntity::class,
         HealthyArmEntity::class,
+        RehabPlanEntity::class,
+        PatientStateEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun recordingDao(): RecordingDao
     abstract fun exerciseSessionDao(): ExerciseSessionDao
     abstract fun healthyArmDao(): HealthyArmDao
+    abstract fun rehabPlanDao(): RehabPlanDao
+    abstract fun patientStateDao(): PatientStateDao
 
     companion object {
         /** Rebuilds a v1-shaped `recordings` table into the offline-recording shape. */
@@ -178,7 +184,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        /**
+         * The clinician's plans, the walkthrough, and the reps a session was planned with. New
+         * tables and one empty column only: no existing row changes. Sessions saved before have
+         * no planned reps and keep showing sets × target.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `rehab_plans` (`id` TEXT NOT NULL, `patientId` TEXT NOT NULL, " +
+                        "`sessionsPerWeek` INTEGER NOT NULL, `repsPerSession` INTEGER NOT NULL, " +
+                        "`effectiveFromMillis` INTEGER NOT NULL, `endedAtMillis` INTEGER, `clinicianName` TEXT, " +
+                        "PRIMARY KEY(`id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_rehab_plans_patientId` ON `rehab_plans` (`patientId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `patient_state` (`patientId` TEXT NOT NULL, `onboardingPage` INTEGER, " +
+                        "`onboardingDone` INTEGER NOT NULL, `onboardingSynced` INTEGER NOT NULL, " +
+                        "`plansCheckedAtMillis` INTEGER, PRIMARY KEY(`patientId`))",
+                )
+                db.execSQL("ALTER TABLE `exercise_sessions` ADD COLUMN `plannedReps` INTEGER")
+            }
+        }
+
+        val ALL_MIGRATIONS =
+            arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
 
         @Volatile
         private var instance: AppDatabase? = null

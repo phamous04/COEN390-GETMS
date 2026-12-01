@@ -129,6 +129,8 @@ fun HealthyArmReferenceCard(sessions: List<SessionWithReps>) {
 
 // --- Per-set table (session details) -----------------------------------------------------------
 
+private const val SETS_PER_TABLE = 4
+
 /** Every set of the exercising arm in numbers, side by side, with set 2 − set 1. Nothing without stored reps. */
 @Composable
 fun SetTableCard(data: SessionWithReps) {
@@ -154,25 +156,29 @@ fun SetTableCard(data: SessionWithReps) {
                 style = MaterialTheme.typography.bodySmall,
                 color = muted,
             )
-            Row {
-                Text("Measure", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1.5f))
-                columns.forEach { Text("Set $it", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f)) }
-                if (showChange) Text("Change", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(0.9f))
-            }
-            HorizontalDivider()
-            rows.forEach { row ->
-                val spoken = row.label + ": " + columns.indices.joinToString(", ") { i ->
-                    "set ${columns[i]} ${row.cells[i].value}" + (row.cells[i].spread?.let { " $it" } ?: "")
-                } + (row.change?.let { ", change $it" } ?: "")
-                Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken }) {
-                    Text(row.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1.5f))
-                    row.cells.forEach { cell ->
-                        Column(Modifier.weight(1f)) {
-                            Text(cell.value, style = MaterialTheme.typography.bodyMedium)
-                            cell.spread?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
+            // A plan can have more sets than fit side by side.
+            columns.indices.chunked(SETS_PER_TABLE).forEach { shown ->
+                val withChange = showChange && 0 in shown
+                Row {
+                    Text("Measure", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1.5f))
+                    shown.map { columns[it] }.forEach { Text("Set $it", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f)) }
+                    if (withChange) Text("Change", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(0.9f))
+                }
+                HorizontalDivider()
+                rows.forEach { row ->
+                    val spoken = row.label + ": " + shown.joinToString(", ") { i ->
+                        "set ${columns[i]} ${row.cells[i].value}" + (row.cells[i].spread?.let { " $it" } ?: "")
+                    } + (row.change?.takeIf { withChange }?.let { ", change $it" } ?: "")
+                    Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken }) {
+                        Text(row.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1.5f))
+                        shown.map { row.cells[it] }.forEach { cell ->
+                            Column(Modifier.weight(1f)) {
+                                Text(cell.value, style = MaterialTheme.typography.bodyMedium)
+                                cell.spread?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
+                            }
                         }
+                        if (withChange) Text(row.change ?: "—", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(0.9f))
                     }
-                    if (showChange) Text(row.change ?: "—", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(0.9f))
                 }
             }
         }

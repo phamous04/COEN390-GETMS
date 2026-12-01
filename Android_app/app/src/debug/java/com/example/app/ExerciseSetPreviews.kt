@@ -4,6 +4,7 @@ package com.example.app
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.example.app.data.LiveActivation
 import com.example.app.ui.exercise.CalibrationProgress
 import com.example.app.ui.exercise.FlowStep
 
@@ -22,7 +23,23 @@ import com.example.app.ui.exercise.FlowStep
 
 @Preview(name = "Exercise 10a – Rep after a flagged one", heightDp = 900)
 @Composable fun ExRepTip() = ExercisePreview(
-    connected.copy(step = FlowStep.RECORDING, deviceStatus = sampleDevice(state = 3), repCount = 2, lastRepFlags = flaggedRep.flags),
+    connected.copy(step = FlowStep.RECORDING, deviceStatus = sampleDevice(state = 3), repCount = 2, lastRep = flaggedRep),
+    activation = LiveActivation.Level(118),
+)
+
+@Preview(name = "Exercise 10c – Good rep", heightDp = 900)
+@Composable fun ExRepGood() = ExercisePreview(
+    connected.copy(step = FlowStep.RECORDING, deviceStatus = sampleDevice(state = 3), repCount = 2, lastRep = sampleRep, referenceRep = sampleRep),
+    activation = LiveActivation.Level(240), clipped = true,
+)
+
+@Preview(name = "Exercise 10d – Too fast, no healthy-arm value", heightDp = 900)
+@Composable fun ExRepFast() = ExercisePreview(
+    connected.copy(
+        step = FlowStep.RECORDING, deviceStatus = sampleDevice(state = 3), repCount = 2,
+        lastRep = sampleRep.copy(durationMs = 1000), referenceRep = sampleRep,
+    ),
+    activation = LiveActivation.NoReference,
 )
 
 @Preview(name = "Exercise 10b – Connection lost while recording", heightDp = 900)

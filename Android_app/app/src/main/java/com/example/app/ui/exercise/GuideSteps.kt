@@ -14,6 +14,17 @@ fun exerciseSummary(sets: Int, repsPerSet: Int, minutes: Int): String =
         "$repsPerSet ${if (repsPerSet == 1) "rep" else "reps"} · ~$minutes min"
 
 /**
+ * The same line for a session of the clinician's plan: "Bicep Curl · 12 reps · 3 sets". Without a
+ * time, because how long it takes depends on the plan. [deviceTarget] is the wearable's own set
+ * length when it is known.
+ */
+fun sessionSummary(plannedReps: Int?, deviceTarget: Int = INTRO_REPS_PER_SET): String {
+    if (plannedReps == null) return exerciseSummary(INTRO_SETS, INTRO_REPS_PER_SET, INTRO_MINUTES)
+    val sets = SetProgress.forPlan(plannedReps, deviceTarget).setsPlanned
+    return "Bicep Curl · $plannedReps ${if (plannedReps == 1) "rep" else "reps"} · $sets ${if (sets == 1) "set" else "sets"}"
+}
+
+/**
  * The arm the placement guide is shown for: the healthy arm before its calibration, the
  * exercising arm after the switch. Null on every other step.
  */

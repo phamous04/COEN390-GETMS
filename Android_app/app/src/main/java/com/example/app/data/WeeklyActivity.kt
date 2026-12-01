@@ -13,6 +13,17 @@ data class DayActivity(val date: LocalDate, val completedSessions: Int, val isTo
 }
 
 /**
+ * What was done in one calendar week. [completedSessions] follows the rule of [WeeklyActivity].
+ * [reps] is the number of repetitions the wearable counted, also in a session that was
+ * interrupted: those are saved, and shown in the history, like any other.
+ */
+data class WeekTotals(val completedSessions: Int, val reps: Int) {
+    companion object {
+        val NONE = WeekTotals(0, 0)
+    }
+}
+
+/**
  * The current calendar week from saved sessions. Rules: a day counts when at least one
  * [SessionStatus.COMPLETED] session started on it (patient's local time zone); several sessions
  * on one day are still one active day; incomplete or interrupted sessions never count.
@@ -25,7 +36,29 @@ data class WeeklyActivity(
 ) {
     companion object {
         fun localDate(session: SessionWithReps, zone: ZoneId): LocalDate =
-            Instant.ofEpochMilli(session.session.startedAtMillis ?: session.session.createdAtMillis).atZone(zone).toLocalDate()
+            localDate(session.session.startedAtMillis ?: session.session.createdAtMillis, zone)
+
+        fun localDate(millis: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+
+        /** The first day of the calendar week [date] is in. */
+        fun weekStart(date: LocalDate, firstDayOfWeek: DayOfWeek): LocalDate =
+            date.with(TemporalAdjusters.previousOrSame(firstDayOfWeek))
+
+        /** Every week with saved sessions, by its first day. A session counts once, in the week it started. */
+        fun totalsPerWeek(
+            sessions: List<SessionWithReps>,
+            zone: ZoneId,
+            firstDayOfWeek: DayOfWeek,
+        ): Map<LocalDate, WeekTotals> = sessions
+            .filter { it.session.status != SessionStatus.IN_PROGRESS }
+            .distinctBy { it.session.id }
+            .groupBy { weekStart(localDate(it, zone), firstDayOfWeek) }
+            .mapValues { (_, week) ->
+                WeekTotals(
+                    completedSessions = week.count { it.session.status == SessionStatus.COMPLETED },
+                    reps = week.sumOf { it.session.repCount },
+                )
+            }
 
         fun compute(
             sessions: List<SessionWithReps>,
@@ -33,7 +66,7 @@ data class WeeklyActivity(
             zone: ZoneId,
             firstDayOfWeek: DayOfWeek,
         ): WeeklyActivity {
-            val start = today.with(TemporalAdjusters.previousOrSame(firstDayOfWeek))
+            val start = weekStart(today, firstDayOfWeek)
             val completed = sessions.filter { it.session.status == SessionStatus.COMPLETED }
             val perDay = completed.groupingBy { localDate(it, zone) }.eachCount()
             val days = (0L until 7L).map { offset ->

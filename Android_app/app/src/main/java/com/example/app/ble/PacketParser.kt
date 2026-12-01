@@ -126,6 +126,10 @@ object PacketParser {
         )
     }
 
+    /** Standard Battery Level (0x2A19): one byte, 0–100 %. Null for anything else. */
+    fun parseBatteryLevel(data: ByteArray): Int? =
+        data.firstOrNull()?.let { it.toInt() and 0xFF }?.takeIf { it in 0..100 }
+
     private fun ByteBuffer.u8(): Int = get().toInt() and 0xFF
     private fun ByteBuffer.u16(): Int = short.toInt() and 0xFFFF
 }

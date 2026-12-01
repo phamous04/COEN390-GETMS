@@ -8,10 +8,15 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.example.app.ble.DeviceStatus
 import com.example.app.ble.RepEvent
 import com.example.app.ble.RepFlags
+import com.example.app.data.GoalState
+import com.example.app.data.LiveActivation
+import com.example.app.data.PatientPlans
+import com.example.app.data.RestoreState
 import com.example.app.data.WeeklyActivity
 import com.example.app.data.analysis.AnalysisJson
 import com.example.app.data.analysis.ArmCalibration
@@ -24,6 +29,7 @@ import com.example.app.data.local.InterruptionReason
 import com.example.app.data.local.RecordingEntity
 import com.example.app.data.local.RecordingStatus
 import com.example.app.data.local.SessionStatus
+import com.example.app.data.local.RehabPlanEntity
 import com.example.app.data.local.SessionWithReps
 import com.example.app.data.local.SetType
 import com.example.app.data.local.UploadStatus
@@ -55,6 +61,7 @@ import com.example.app.ui.pairing.PatientClinicianViewModel
 import com.example.app.ui.screens.WearableStatus
 import com.example.app.ui.screens.WearableUiState
 import com.example.app.ui.theme.AppTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -182,6 +189,26 @@ internal val sampleRecordings = listOf(
 internal fun sampleWeek(sessions: List<SessionWithReps>) =
     WeeklyActivity.compute(sessions, LocalDate.now(), ZoneId.systemDefault(), DayOfWeek.SUNDAY)
 
+/** 3 sessions of 10 reps a week, prescribed 5 weeks ago. */
+internal val samplePlan = RehabPlanEntity(
+    id = "plan-1", patientId = "demo", sessionsPerWeek = 3, repsPerSession = 10,
+    effectiveFromMillis = startOfDay(35), endedAtMillis = null, clinicianName = "Dr. Taylor",
+)
+
+/** Three sessions in this week (all today, so it works on any weekday) and in each of the two before. */
+internal val sampleStreak by lazy {
+    listOf(0L, 7L, 14L).flatMap { daysAgo ->
+        (1..3).map { n ->
+            sampleSession(daysAgo).let { it.copy(session = it.session.copy(id = "demo-$daysAgo-$n")) }
+        }
+    }
+}
+
+internal fun sampleGoal(sessions: List<SessionWithReps>, restore: RestoreState, plans: List<RehabPlanEntity>) = GoalState.of(
+    sessions, restore, PatientPlans(plans, checked = true, failed = false),
+    LocalDate.now(), ZoneId.systemDefault(), DayOfWeek.SUNDAY,
+)
+
 internal val notConnected = WearableUiState(WearableStatus.NotConnected)
 internal val wearableReady = WearableUiState(WearableStatus.Connected, deviceName = "ReBand-Demo", deviceStatus = sampleDevice())
 
@@ -241,12 +268,19 @@ internal val afterSet1 = connected.copy(
 
 /** [guidePage]: which page of the placement guide is open, from 0. */
 @Composable
-internal fun ExercisePreview(state: ExerciseUiState, guidePage: Int = 0) = Screen {
+internal fun ExercisePreview(
+    state: ExerciseUiState,
+    guidePage: Int = 0,
+    activation: LiveActivation = LiveActivation.Level(72),
+    clipped: Boolean = false,
+) = Screen {
     ExerciseFlowContent(
         state = state,
         actions = ExerciseActions(), // every button does nothing in a preview
         savedSession = { flowOf(sampleSession()) },
         previousSession = { flowOf(sampleSession(5)) },
+        activation = remember { MutableStateFlow(activation) },
+        emgClipped = remember { MutableStateFlow(clipped) },
         guidePager = rememberPagerState(initialPage = guidePage) { PlacementPages.size },
         onBack = {},
         onConnectWearable = {},

@@ -113,6 +113,14 @@ class BleManager(private val context: Context) {
     private val _servicesReady = MutableStateFlow(false)
     val servicesReady: StateFlow<Boolean> = _servicesReady.asStateFlow()
 
+    /** Battery level the wearable reports (0–100); null while it reports none. Never estimated. */
+    private val _batteryPercent = MutableStateFlow<Int?>(null)
+    val batteryPercent: StateFlow<Int?> = _batteryPercent.asStateFlow()
+
+    /** A muscle-signal sample of the latest recording reached the sensor's limit ([SignalQuality]). */
+    private val _emgClipped = MutableStateFlow(false)
+    val emgClipped: StateFlow<Boolean> = _emgClipped.asStateFlow()
+
     /** Name of the device being connected or connected to; null when idle. */
     private val _connectedDeviceName = MutableStateFlow<String?>(null)
     val connectedDeviceName: StateFlow<String?> = _connectedDeviceName.asStateFlow()
@@ -140,6 +148,7 @@ class BleManager(private val context: Context) {
 
     // Sequence tracking for gap/loss calculation
     private var lastEmgSeq: Int = -1
+    private var lastEmgT0Us: Long = -1
     private var emgPacketsCount: Long = 0
     private var emgGapsCount: Long = 0
 
@@ -304,6 +313,7 @@ class BleManager(private val context: Context) {
         _connectedDeviceName.value = name ?: device.name
         _connectionState.value = ConnectionState.CONNECTING
         resetMetrics()
+        _emgClipped.value = false
 
         bluetoothGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
         if (bluetoothGatt == null) fail("Couldn't start the connection. Please try again.")
@@ -321,6 +331,7 @@ class BleManager(private val context: Context) {
         controlCharacteristic = null
         _servicesReady.value = false
         _supportsExercise.value = false
+        _batteryPercent.value = null
         _connectedDeviceName.value = null
         _connectionState.value = ConnectionState.DISCONNECTED
     }
@@ -460,6 +471,7 @@ class BleManager(private val context: Context) {
                 controlCharacteristic = null
                 _servicesReady.value = false
                 _supportsExercise.value = false
+                _batteryPercent.value = null
                 _connectedDeviceName.value = null
                 _connectionState.value = ConnectionState.DISCONNECTED
             }
@@ -501,6 +513,14 @@ class BleManager(private val context: Context) {
             // Queued after the notification setup, so ready means notifications are configured
             // and the device has answered with its status (the GET_STATE equivalent).
             enqueueGattOp { it.readCharacteristic(statusChar) }
+
+            // Optional, and last: a wearable without it (or a failed read) connects as usual.
+            val battery = gatt.getService(GattConstants.BATTERY_SERVICE_UUID)
+            val level = battery?.getCharacteristic(GattConstants.BATTERY_LEVEL_CHAR_UUID)
+            if (battery != null && level != null) {
+                enableNotification(battery, GattConstants.BATTERY_LEVEL_CHAR_UUID)
+                enqueueGattOp { it.readCharacteristic(level) }
+            }
         }
 
         @Deprecated("Deprecated in API 33")
@@ -574,6 +594,8 @@ class BleManager(private val context: Context) {
             _deviceStatus.value = parsed
             _statusUpdates.tryEmit(parsed)
             _servicesReady.value = true
+        } else if (uuid == GattConstants.BATTERY_LEVEL_CHAR_UUID && status == BluetoothGatt.GATT_SUCCESS) {
+            _batteryPercent.value = PacketParser.parseBatteryLevel(value)
         }
         onGattOpComplete()
     }
@@ -606,6 +628,7 @@ class BleManager(private val context: Context) {
                 val packet = PacketParser.parseEmgPacket(data) ?: return
                 recordingListener?.onEmg(packet)
                 updateEmgMetrics(packet.sequence)
+                updateClipping(packet)
                 _emgPackets.tryEmit(packet)
             }
             GattConstants.IMU_CHAR_UUID -> {
@@ -616,9 +639,12 @@ class BleManager(private val context: Context) {
             }
             GattConstants.STATUS_CHAR_UUID -> {
                 val status = PacketParser.parseStatusPacket(data) ?: return
+                // A new calibration is a new check of the signal.
+                if (status.deviceState == DeviceState.CALIBRATING) _emgClipped.value = false
                 _deviceStatus.value = status
                 _statusUpdates.tryEmit(status)
             }
+            GattConstants.BATTERY_LEVEL_CHAR_UUID -> _batteryPercent.value = PacketParser.parseBatteryLevel(data)
             GattConstants.REP_CHAR_UUID -> {
                 val rep = PacketParser.parseRepEvent(data) ?: return
                 _repEvents.tryEmit(rep)
@@ -637,6 +663,13 @@ class BleManager(private val context: Context) {
         }
         lastEmgSeq = seq
         publishMetrics()
+    }
+
+    /** t0_us restarts at every START, which is when a new recording is judged afresh. */
+    private fun updateClipping(packet: EmgPacket) {
+        if (packet.t0Us < lastEmgT0Us) _emgClipped.value = false
+        lastEmgT0Us = packet.t0Us
+        if (packet.samples.any { it.channelA >= SignalQuality.SATURATION_MV }) _emgClipped.value = true
     }
 
     private fun updateImuMetrics(seq: Int) {

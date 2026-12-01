@@ -2,8 +2,11 @@ package com.example.app.ui.exercise
 
 import com.example.app.ble.DeviceState
 
-/** Exercising-arm sets per session. Constant for now. */
+/** Exercising-arm sets per session, unless a clinician's plan says how many reps to do. */
 const val SETS_PLANNED = 2
+
+/** Set length of a planned session on a wearable without a target of its own. */
+private const val DEFAULT_SET_REPS = INTRO_REPS_PER_SET
 
 /** Rest between two sets, in seconds. There is none between the reps of a set or after the last set. */
 const val REST_SECONDS = 10
@@ -32,8 +35,21 @@ data class SetProgress(
     /** Device rep_count / clean_count summed over the sets that ended. */
     val repCount: Int = 0,
     val cleanCount: Int = 0,
+    /** Reps per session of the clinician's plan; null without one. */
+    val plannedReps: Int? = null,
 ) {
     val hasNextSet: Boolean get() = currentSet < setsPlanned
+
+    /**
+     * Reps of [currentSet]; 0 = unlimited. The wearable ends a set by itself at [deviceTarget] and
+     * cannot be told another number. With a plan, the last set may be shorter: the app then stops
+     * it. Reps missed in an earlier set are not added to a later one.
+     */
+    fun setTarget(deviceTarget: Int): Int {
+        val planned = plannedReps ?: return deviceTarget
+        val length = setLength(deviceTarget)
+        return (planned - (currentSet - 1) * length).coerceIn(1, length)
+    }
 
     /**
      * The device reported STOPPED for [currentSet] with [reps] counted ([clean] of them clean):
@@ -55,6 +71,15 @@ data class SetProgress(
         copy(repCount = repCount + reps, cleanCount = cleanCount + clean)
 
     companion object {
+        private fun setLength(deviceTarget: Int) = if (deviceTarget > 0) deviceTarget else DEFAULT_SET_REPS
+
+        /** The sets it takes to do [plannedReps]; the usual session without a plan. */
+        fun forPlan(plannedReps: Int?, deviceTarget: Int): SetProgress {
+            if (plannedReps == null) return SetProgress()
+            val length = setLength(deviceTarget)
+            return SetProgress(setsPlanned = (plannedReps + length - 1) / length, plannedReps = plannedReps)
+        }
+
         /** The rep the patient is doing, 1-based, when [reps] are counted. [targetReps] 0 = unlimited. */
         fun currentRep(reps: Int, targetReps: Int): Int =
             if (targetReps > 0) (reps + 1).coerceAtMost(targetReps) else reps + 1

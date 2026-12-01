@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.example.app.data.GoalState
 import com.example.app.data.RestoreState
 import com.example.app.data.WeeklyActivity
 import com.example.app.data.local.SessionWithReps
@@ -20,7 +21,7 @@ import com.example.app.ui.components.PrimaryButton
 import com.example.app.ui.components.ReBandLogo
 import com.example.app.ui.components.WearableStatusCard
 import com.example.app.ui.history.ForceProgressCard
-import com.example.app.ui.history.WeeklyActivityChart
+import com.example.app.ui.history.WeeklyGoalCard
 
 @Composable
 fun HomeScreen(
@@ -29,6 +30,7 @@ fun HomeScreen(
     /** Null while the saved sessions are being read. */
     history: List<SessionWithReps>?,
     restore: RestoreState,
+    goal: GoalState,
     weekly: WeeklyActivity?,
     onConnectWearable: () -> Unit,
     onStartExercise: () -> Unit,
@@ -55,10 +57,11 @@ fun HomeScreen(
         when {
             wearable.canStartExercise -> PrimaryButton("Start Exercise", onClick = onStartExercise, height = 72.dp)
             wearable.status == WearableStatus.Connected || wearable.status == WearableStatus.Connecting -> Unit
+            wearable.needsReconnect -> PrimaryButton("Reconnect ReBand", onClick = onConnectWearable, height = 72.dp)
             else -> PrimaryButton("Connect ReBand", onClick = onConnectWearable, height = 72.dp)
         }
 
+        WeeklyGoalCard(goal, weekly, onRetryHistory)
         ForceProgressCard(history, restore, onRetryHistory)
-        weekly?.let { WeeklyActivityChart(it) }
     }
 }

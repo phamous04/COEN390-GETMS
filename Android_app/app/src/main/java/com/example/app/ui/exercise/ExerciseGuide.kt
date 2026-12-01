@@ -71,6 +71,8 @@ internal class PlacementPage(
     @DrawableRes val art: Int,
     val title: String,
     val caption: String,
+    /** [caption] in a few words, for the first-run walkthrough. */
+    val short: String,
     val describe: (arm: String) -> String,
 )
 
@@ -80,6 +82,7 @@ internal val PlacementPages = listOf(
         title = "Muscle sensor on the biceps",
         caption = "Place it on the middle of your biceps, in line with your arm. " +
             "The short-wire electrode goes beside the muscle, not on it.",
+        short = "On the middle of the muscle. The short-wire electrode goes beside it.",
         describe = { arm ->
             "Front of the $arm: the muscle sensor sits on the middle of the biceps with its two electrodes in line " +
                 "with the arm, and the electrode on the short wire sits beside the muscle."
@@ -89,6 +92,7 @@ internal val PlacementPages = listOf(
         art = R.drawable.placement_imu,
         title = "Motion sensors around the elbow",
         caption = "One just above, one just below, on the outer side. Both must face the same way round.",
+        short = "One above, one below, on the outer side. Both the same way round.",
         describe = { arm ->
             "Outer side of the $arm: one motion sensor is strapped just above the elbow and one just below it, " +
                 "both the same way round."
@@ -98,6 +102,7 @@ internal val PlacementPages = listOf(
         art = R.drawable.placement_strap,
         title = "Snug straps, loose cables",
         caption = "The sensors shouldn't slide, and the straps shouldn't pinch. Leave slack in the cables.",
+        short = "Nothing slides and nothing pinches.",
         describe = { arm ->
             "Outer side of the $arm with the elbow bent: the straps lie flat and the cable between the two " +
                 "sensors hangs slightly loose."
@@ -148,7 +153,7 @@ internal fun PlacementGuide(arm: Arm, pager: PagerState, onDone: () -> Unit) {
 }
 
 @Composable
-private fun PageDots(current: Int, count: Int) {
+internal fun PageDots(current: Int, count: Int) {
     Row(
         Modifier.fillMaxWidth().semantics { contentDescription = "Page ${current + 1} of $count" },
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

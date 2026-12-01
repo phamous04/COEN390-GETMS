@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +41,9 @@ import com.example.app.ui.theme.Orange
 import com.example.app.ui.theme.StatusGrey
 import com.example.app.ui.theme.Teal
 import com.example.app.ui.theme.TealLight
+import com.example.app.ble.DeviceState
 import com.example.app.ble.DeviceStatus
+import com.example.app.ble.SignalQuality
 import com.example.app.ui.screens.WearableStatus
 import com.example.app.ui.screens.WearableUiState
 
@@ -168,11 +171,47 @@ fun WearableStatusCard(
                     Box(Modifier.size(12.dp).clip(CircleShape).background(accent))
                 }
             }
+            if (state.status == WearableStatus.Connected) WearableReadings(state)
             state.deviceStatus
                 ?.takeIf { !simple || it.hasError || it.imuMissing }
                 ?.let { DeviceStatusLine(it, problemsOnly = simple) }
             actions()
         }
+    }
+}
+
+/** Battery and muscle signal. Only what the wearable reports; anything else says so. */
+@Composable
+private fun WearableReadings(state: WearableUiState) {
+    val signal = state.signal
+    val problem = signal == SignalQuality.WEAK || signal == SignalQuality.CHECK_PLACEMENT
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Reading(ReBandIcons.Battery, "Battery", state.batteryPercent?.let { "$it%" } ?: "Not available")
+        Reading(
+            if (problem) ReBandIcons.Warning else ReBandIcons.MuscleSignal,
+            "Muscle signal",
+            when {
+                // The signal is only measured while calibrating or recording.
+                signal == SignalQuality.GOOD && state.deviceStatus?.deviceState != DeviceState.RECORDING -> "Good (last check)"
+                signal == SignalQuality.UNAVAILABLE && state.deviceStatus?.extended == true -> "Shown after calibration"
+                else -> signal.label
+            },
+            tint = if (problem) Orange else Teal,
+        )
+    }
+}
+
+@Composable
+private fun Reading(icon: ImageVector, label: String, value: String, tint: Color = Teal) {
+    Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 10.dp).weight(1f),
+        )
+        Text(value, style = MaterialTheme.typography.titleMedium)
     }
 }
 

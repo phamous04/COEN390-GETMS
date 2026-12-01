@@ -27,7 +27,7 @@ data class PatientReview(
     val status: String,
     /** Reps the wearable counted, over all sets. */
     val repCount: Int,
-    /** Sets × the wearable's set length; null when the sets had no rep target. */
+    /** The plan's reps, or sets × the wearable's set length; null when the sets had no rep target. */
     val repsPlanned: Int?,
     val setsCompleted: Int,
     val setsPlanned: Int,
@@ -90,7 +90,7 @@ data class PatientReview(
             return PatientReview(
                 status = s.status,
                 repCount = s.repCount,
-                repsPlanned = (s.targetReps * s.setsPlanned).takeIf { it > 0 },
+                repsPlanned = s.plannedReps ?: (s.targetReps * s.setsPlanned).takeIf { it > 0 },
                 setsCompleted = s.setsCompleted,
                 setsPlanned = s.setsPlanned,
                 interruptionReason = s.interruptionReason,

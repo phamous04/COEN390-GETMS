@@ -166,6 +166,7 @@ fun SessionDetailContent(data: SessionWithReps) {
             InfoRow("Repetitions", "${s.repCount}")
             InfoRow("Clean repetitions", "${s.cleanRepCount}")
             if (s.setsPlanned > 1) InfoRow("Sets completed", "${s.setsCompleted} of ${s.setsPlanned}")
+            s.plannedReps?.let { InfoRow("Planned repetitions", "$it") }
             if (s.targetReps > 0) InfoRow("Target per set", "${s.targetReps} reps")
             s.referenceCapturedAtMillis?.let { InfoRow("Healthy arm measured", formatSessionDate(it)) }
             ForceProgress.percentOfHealthy(s)?.let { InfoRow("Squeeze force vs healthy arm", "${it.roundToInt()}%") }
@@ -364,17 +365,13 @@ private fun QualitySection(data: SessionWithReps) {
     }
 }
 
-// --- Weekly activity chart -------------------------------------------------------------------
+// --- Weekly activity -------------------------------------------------------------------------
 
+/** The seven days of the week, with a check mark on each day with a completed session. */
 @Composable
-fun WeeklyActivityChart(week: WeeklyActivity) {
-    ReBandCard {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("This week", style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                week.days.forEach { DayCell(it) }
-            }
-        }
+internal fun WeekDays(week: WeeklyActivity) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        week.days.forEach { DayCell(it) }
     }
 }
 
