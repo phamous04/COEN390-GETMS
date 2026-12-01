@@ -128,6 +128,8 @@ object ClinicianMetrics {
         val stability: Double?,
         /** Clean reps as a share of the stored reps, in percent. */
         val cleanPercent: Double?,
+        /** Squeeze force of the exercising arm as a share of the healthy arm's ([ForceProgress]), in percent. */
+        val forcePercentOfHealthy: Double? = null,
     )
 
     /**
@@ -150,6 +152,7 @@ object ClinicianMetrics {
                 meanVelocityDegPerS = VelocityMetrics.ofSet(reps.map { it.toMeasure() })?.meanDegPerS,
                 stability = StabilityScore.ofSession(sets),
                 cleanPercent = summary.cleanCount * 100.0 / reps.size,
+                forcePercentOfHealthy = ForceProgress.percentOfHealthy(data.session),
             )
         }
 

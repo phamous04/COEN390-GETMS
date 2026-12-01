@@ -333,11 +333,12 @@ private fun MainNavHost(
                 HomeScreen(
                     fullName = account?.fullName,
                     wearable = wearable,
+                    history = historyList,
+                    restore = restoreState,
                     weekly = weekly,
                     onConnectWearable = { nav.navigate(Routes.DEVICES) },
                     onStartExercise = startExercise,
-                    onOpenHistory = { openTab(Routes.HISTORY) },
-                    onOpenSession = { nav.navigate(Routes.session(it)) },
+                    onRetryHistory = history::refresh,
                 )
             }
             composable(Routes.EXERCISES) {

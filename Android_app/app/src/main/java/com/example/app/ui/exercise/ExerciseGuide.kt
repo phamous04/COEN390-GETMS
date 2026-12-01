@@ -42,36 +42,11 @@ import androidx.compose.ui.unit.dp
 import com.example.app.R
 import com.example.app.ui.components.PrimaryButton
 import com.example.app.ui.components.ReBandCard
-import com.example.app.ui.pairing.MessageBanner
 import com.example.app.ui.pairing.OutlineAction
 import com.example.app.ui.theme.StatusGrey
 import com.example.app.ui.theme.Teal
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-// ---- Intro -------------------------------------------------------------------------------------
-
-private val measured = listOf(
-    "Muscle effort" to "A sensor on your biceps picks up how hard the muscle is working.",
-    "Speed" to "How fast you curl your arm up and lower it again.",
-    "Stability" to "How steady and in line your arm stays during each curl.",
-)
-
-/** What the wearable measures during the exercise, in plain words. */
-@Composable
-internal fun MeasuredCards() {
-    Text("What we measure", style = MaterialTheme.typography.titleMedium)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        measured.forEach { (title, text) ->
-            ReBandCard {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, color = Teal)
-                    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
 
 // ---- Artwork -----------------------------------------------------------------------------------
 
@@ -103,8 +78,8 @@ internal val PlacementPages = listOf(
     PlacementPage(
         art = R.drawable.placement_emg,
         title = "Muscle sensor on the biceps",
-        caption = "Stick the muscle sensor on the middle of your biceps, with its two electrodes in a line along your arm. " +
-            "Place the electrode on the short wire beside the muscle, not on it.",
+        caption = "Place it on the middle of your biceps, in line with your arm. " +
+            "The short-wire electrode goes beside the muscle, not on it.",
         describe = { arm ->
             "Front of the $arm: the muscle sensor sits on the middle of the biceps with its two electrodes in line " +
                 "with the arm, and the electrode on the short wire sits beside the muscle."
@@ -112,9 +87,8 @@ internal val PlacementPages = listOf(
     ),
     PlacementPage(
         art = R.drawable.placement_imu,
-        title = "Motion sensors above and below the elbow",
-        caption = "Strap the upper-arm motion sensor just above your elbow and the forearm motion sensor just below it, " +
-            "on the outer side of your arm. Both must face the same way round.",
+        title = "Motion sensors around the elbow",
+        caption = "One just above, one just below, on the outer side. Both must face the same way round.",
         describe = { arm ->
             "Outer side of the $arm: one motion sensor is strapped just above the elbow and one just below it, " +
                 "both the same way round."
@@ -123,8 +97,7 @@ internal val PlacementPages = listOf(
     PlacementPage(
         art = R.drawable.placement_strap,
         title = "Snug straps, loose cables",
-        caption = "Tighten the straps until the sensors can't slide, but not so tight that they pinch. " +
-            "Leave some slack in the cables so they don't pull on the sensors when you bend your elbow.",
+        caption = "The sensors shouldn't slide, and the straps shouldn't pinch. Leave slack in the cables.",
         describe = { arm ->
             "Outer side of the $arm with the elbow bent: the straps lie flat and the cable between the two " +
                 "sensors hangs slightly loose."
@@ -133,7 +106,7 @@ internal val PlacementPages = listOf(
 )
 
 /**
- * How to wear the ReBand on [arm], as swipeable pages with "Back" / "Next" and "Done, calibrate"
+ * How to wear the ReBand on [arm], as swipeable pages with "Back" / "Next" and "I'm ready"
  * on the last page. [pager] belongs to the screen, so that Back can page through the guide too.
  */
 @Composable
@@ -151,13 +124,13 @@ internal fun PlacementGuide(arm: Arm, pager: PagerState, onDone: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ArmArt(page.art, arm, page.describe(armName), Modifier.size(220.dp))
-                    Text(page.title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Text(page.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                     Text(
                         page.caption,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        minLines = 4,
+                        minLines = 3,
                     )
                 }
             }
@@ -165,9 +138,9 @@ internal fun PlacementGuide(arm: Arm, pager: PagerState, onDone: () -> Unit) {
         }
     }
     if (current == PlacementPages.lastIndex) {
-        PrimaryButton("Done, calibrate", onClick = onDone)
+        PrimaryButton("I'm ready", onClick = onDone, height = 64.dp)
     } else {
-        PrimaryButton("Next", onClick = { scope.launch { pager.animateScrollToPage(current + 1) } })
+        PrimaryButton("Next", onClick = { scope.launch { pager.animateScrollToPage(current + 1) } }, height = 64.dp)
     }
     if (current > 0) {
         OutlineAction("Back", Teal, { scope.launch { pager.animateScrollToPage(current - 1) } }, Modifier.fillMaxWidth())
@@ -192,8 +165,10 @@ private fun PageDots(current: Int, count: Int) {
 internal fun PlacementStep(state: ExerciseUiState, actions: ExerciseActions, pager: PagerState) {
     val arm = placementArm(state.step, state.exercisingArm) ?: return
     Text(
-        "Put the ReBand on your healthy arm (${arm.label.lowercase()}) first. It is measured once, as your reference.",
-        style = MaterialTheme.typography.bodyLarge,
+        "Start with your healthy ${arm.label.lowercase()}",
+        style = MaterialTheme.typography.headlineMedium,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
     )
     PlacementGuide(arm, pager, onDone = actions.confirmPlacement)
 }
@@ -244,7 +219,6 @@ internal fun CurlAnimation(arm: Arm, frame: Dp, modifier: Modifier = Modifier) {
 @Composable
 internal fun TutorialStep(state: ExerciseUiState, actions: ExerciseActions) {
     val arm = state.referenceArm ?: return
-    MessageBanner("Healthy arm calibrated. Here is the movement.", isError = false)
     ReBandCard {
         Column(
             Modifier.fillMaxWidth().padding(16.dp),
@@ -252,9 +226,9 @@ internal fun TutorialStep(state: ExerciseUiState, actions: ExerciseActions) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             CurlAnimation(arm, frame = 220.dp)
-            Text(CURL_CAPTION, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(CURL_CAPTION, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         }
     }
     PrimaryButton("I'm ready", onClick = actions.confirmTutorial, height = 64.dp)
-    OutlineAction("Calibrate healthy arm again", Teal, actions.restartCalibration, Modifier.fillMaxWidth())
+    OutlineAction("Calibrate again", Teal, actions.restartCalibration, Modifier.fillMaxWidth())
 }

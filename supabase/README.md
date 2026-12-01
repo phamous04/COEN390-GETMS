@@ -47,6 +47,7 @@ timestamp prefix is the order). Every file is safe to re-run:
 5. [20261126000000_exercise_sets.sql](./migrations/20261126000000_exercise_sets.sql) (section 7, "Sets")
 6. [20261129000000_set_analysis.sql](./migrations/20261129000000_set_analysis.sql) (section 7, "Set analysis")
 7. [20261130000000_session_recordings.sql](./migrations/20261130000000_session_recordings.sql) (section 7, "Raw recordings")
+8. [20261201000000_healthy_arm_reference.sql](./migrations/20261201000000_healthy_arm_reference.sql) (section 7, "Healthy-arm reference")
 
 The app does not create or check any of this itself, so a skipped file only shows up as a feature failing at run
 time. Without file 3 the app cannot upload or restore exercise sessions: History still shows what is on the phone,
@@ -209,6 +210,21 @@ Apply it **before** installing an app build with the raw EMG viewer. Without it 
 ("Exercise history isn't set up on the server yet") and the sessions stay "Saved on phone"; nothing is lost, and
 they upload on the next sync once the file is applied. Sessions uploaded earlier have no linked files: a session is
 saved once and never updated, so their raw files stay in Storage without a link.
+
+**Healthy-arm reference.** Then run
+[migrations/20261201000000_healthy_arm_reference.sql](./migrations/20261201000000_healthy_arm_reference.sql) (safe to
+re-run, no existing row is changed). A patient measures the healthy arm once; every later session reuses it:
+
+- `healthy_arm_references`: one row per patient with the healthy arm's calibration (`mvc_mv - baseline_mv` is the
+  reference force, `rom_ref_deg_x10` the calibrated range), the reference `curl` and its `analysis`. Same read-only
+  RLS as the exercise tables.
+- `save_healthy_arm_reference(p_reference)` inserts and never updates: a saved reference cannot be overwritten. It
+  always returns the stored one.
+- `get_healthy_arm_reference(p_patient_id)` returns `reference` as `null` when the patient has none yet.
+
+Patients with earlier sessions are not asked to calibrate again: the app takes the reference of their latest session
+and saves it here. Without this file the app still works, but a new patient's reference only reaches another phone
+once a session with it has been uploaded.
 
 **Checking the rules** (SQL editor, replace the UUIDs). Each `set` simulates a signed-in user:
 

@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 class SessionSyncCoordinator(
     private val repository: ExerciseSessionRepository,
     private val scope: CoroutineScope,
+    /** Uploads the healthy-arm reference if it is still only on this phone. False: try again later. */
+    private val syncReference: suspend (patientId: String) -> Boolean = { true },
     private val schedule: () -> Unit,
 ) {
     /** Runs until cancelled. [users] emits the account using the phone, or null when signed out. */
@@ -36,7 +38,7 @@ class SessionSyncCoordinator(
     suspend fun refresh(patientId: String): Boolean = scope.async {
         val restored = repository.restoreFromServer(patientId)
         val waiting = repository.syncPending(patientId)
-        val complete = restored && waiting == 0
+        val complete = syncReference(patientId) && restored && waiting == 0
         if (!complete) schedule()
         complete
     }.await()
@@ -50,12 +52,18 @@ class SessionSyncCoordinator(
         return repository.syncPending(patientId)
     }
 
+    /** Uploads the healthy-arm reference that was just saved, as [upload] does for a session. */
+    suspend fun uploadReference(patientId: String): Boolean {
+        schedule()
+        return syncReference(patientId)
+    }
+
     /** One background pass (see [SessionSyncWorker]). False asks WorkManager to try again later. */
     suspend fun retry(patientId: String?): Boolean {
         // Signed out: nothing can be uploaded for anyone, and the next sign-in runs [follow].
         if (patientId == null) return true
         val restored = repository.restoreState.value !is RestoreState.Failed || repository.restoreFromServer(patientId)
         val waiting = repository.syncPending(patientId)
-        return restored && waiting == 0
+        return syncReference(patientId) && restored && waiting == 0
     }
 }

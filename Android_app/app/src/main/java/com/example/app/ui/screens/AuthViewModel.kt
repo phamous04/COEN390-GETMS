@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.app.RecordingApplication
 import com.example.app.SESSION_INITIALIZATION_WAIT_MS
 import com.example.app.data.ExerciseSessionRepository
+import com.example.app.data.HealthyArmRepository
 import com.example.app.data.remote.AccountRepository
 import com.example.app.data.remote.SupabaseProvider
 import io.github.jan.supabase.auth.status.SessionStatus
@@ -142,12 +143,17 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
             (getApplication<Application>() as RecordingApplication).recordings.manager.stop("Signed out; recording saved on this device")
             val sessions = ExerciseSessionRepository.get(getApplication())
             // Upload finished sessions while the session JWT is still valid; failures stay queued locally.
-            account.userId?.let { sessions.syncPending(it) }
+            val healthyArm = HealthyArmRepository.get(getApplication())
+            account.userId?.let {
+                sessions.syncPending(it)
+                healthyArm.syncPending(it)
+            }
             account.signOut()
             // Exercise rows already on the server are removed from this phone; unsynced ones are kept
             // (filtered by patient id) so they upload on the owner's next login. Sensor recordings are
             // kept per owner as well (they are never reassigned to another account).
             sessions.clearSyncedLocalCopies()
+            healthyArm.clearSyncedLocalCopy()
         }
     }
 

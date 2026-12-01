@@ -18,7 +18,7 @@ package com.example.app
  *   PreviewSamples            the made-up data they all use (no previews)
  *
  * Buttons that would open another screen do nothing here. Start "Interactive Mode" on a preview
- * to scroll it, swipe the placement guide, or tap things like "See details" and "Log out".
+ * to scroll it, swipe the placement guide, or tap things like "Log out".
  *
  * These files live in src/debug, so they are only part of test (debug) builds, never a release.
  * To preview a new situation: copy a preview function, rename it, and change the sample data.
@@ -36,12 +36,19 @@ import com.example.app.ui.screens.SettingsScreen
 import com.example.app.ui.screens.WearableUiState
 
 @Composable
-internal fun HomePreview(name: String?, wearable: WearableUiState, sessions: List<SessionWithReps>) = Screen {
+internal fun HomePreview(
+    name: String?,
+    wearable: WearableUiState,
+    sessions: List<SessionWithReps>,
+    restore: RestoreState = RestoreState.Done,
+) = Screen {
     HomeScreen(
         fullName = name,
         wearable = wearable,
+        history = sessions,
+        restore = restore,
         weekly = sampleWeek(sessions),
-        onConnectWearable = {}, onStartExercise = {}, onOpenHistory = {}, onOpenSession = {},
+        onConnectWearable = {}, onStartExercise = {}, onRetryHistory = {},
     )
 }
 
@@ -50,6 +57,12 @@ internal fun HomePreview(name: String?, wearable: WearableUiState, sessions: Lis
 
 @Preview(name = "Home – Workouts this week, wearable ready", heightDp = 1000)
 @Composable fun HomeActiveWeek() = HomePreview("Sara", wearableReady, listOf(sampleSession(0), sampleSession(1), sampleSession(3)))
+
+@Preview(name = "Home – One session", heightDp = 1000)
+@Composable fun HomeOneSession() = HomePreview("Sara", wearableReady, listOf(sampleSession(0)))
+
+@Preview(name = "Home – Progress couldn't load", heightDp = 900)
+@Composable fun HomeProgressFailed() = HomePreview("Sara", wearableReady, emptyList(), RestoreState.Failed(OFFLINE))
 
 @Preview(name = "Home – No name set", heightDp = 900)
 @Composable fun HomeNoName() = HomePreview(null, notConnected, emptyList())

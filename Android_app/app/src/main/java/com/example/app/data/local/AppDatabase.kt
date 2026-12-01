@@ -17,6 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *  v4  exercise sets: `exercise_reps.setIndex` joins the primary key, `exercise_sessions` gets
  *      `setsPlanned` / `setsCompleted` ([MIGRATION_3_4]).
  *  v5  set analysis: new table `exercise_set_analysis` ([MIGRATION_4_5]).
+ *  v6  one healthy-arm reference per patient: new table `healthy_arm_references` ([MIGRATION_5_6]).
  * [MIGRATION_2_3] checks which v2 it is looking at, so every installed copy reaches the same v3
  * without losing rows.
  */
@@ -26,13 +27,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExerciseSessionEntity::class,
         ExerciseRepEntity::class,
         ExerciseSetAnalysisEntity::class,
+        HealthyArmEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun recordingDao(): RecordingDao
     abstract fun exerciseSessionDao(): ExerciseSessionDao
+    abstract fun healthyArmDao(): HealthyArmDao
 
     companion object {
         /** Rebuilds a v1-shaped `recordings` table into the offline-recording shape. */
@@ -156,7 +159,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        /**
+         * The healthy-arm reference that is measured once per patient. A new table only: no
+         * existing row is touched. Patients who already have sessions get their reference from
+         * them ([HealthyArmEntity.fromHistory]).
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `healthy_arm_references` (`patientId` TEXT NOT NULL, `arm` TEXT NOT NULL, " +
+                        "`romRefX10` INTEGER NOT NULL, `mvcMv` INTEGER NOT NULL, `baselineMv` INTEGER NOT NULL, " +
+                        "`capturedAtMillis` INTEGER NOT NULL, `curlStartMs` INTEGER NOT NULL, `curlDurationMs` INTEGER NOT NULL, " +
+                        "`curlRomX10` INTEGER NOT NULL, `curlPeakActivationX10` INTEGER NOT NULL, " +
+                        "`curlMeanActivationX10` INTEGER NOT NULL, `curlTwistDeg` INTEGER NOT NULL, " +
+                        "`curlSwingDeg` INTEGER NOT NULL, `curlPlaneDeg` INTEGER NOT NULL, `curlFlags` INTEGER NOT NULL, " +
+                        "`analysisJson` TEXT, `synced` INTEGER NOT NULL, PRIMARY KEY(`patientId`))",
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
         @Volatile
         private var instance: AppDatabase? = null

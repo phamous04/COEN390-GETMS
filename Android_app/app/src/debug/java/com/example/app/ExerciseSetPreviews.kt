@@ -20,13 +20,18 @@ import com.example.app.ui.exercise.FlowStep
     connected.copy(step = FlowStep.RECORDING, deviceStatus = sampleDevice(state = 3), repCount = 3, cleanCount = 3, elapsedMs = 9_000),
 )
 
+@Preview(name = "Exercise 10a – Rep after a flagged one", heightDp = 900)
+@Composable fun ExRepTip() = ExercisePreview(
+    connected.copy(step = FlowStep.RECORDING, deviceStatus = sampleDevice(state = 3), repCount = 2, lastRepFlags = flaggedRep.flags),
+)
+
 @Preview(name = "Exercise 10b – Connection lost while recording", heightDp = 900)
 @Composable fun ExRecordingLost() = ExercisePreview(
     connected.copy(step = FlowStep.RECORDING, connected = false, repCount = 3, elapsedMs = 9_000, connectionLostWhileRecording = true),
 )
 
 @Preview(name = "Exercise 11 – Rest between sets (countdown)", heightDp = 1500)
-@Composable fun ExRest() = ExercisePreview(afterSet1.copy(step = FlowStep.REST_BETWEEN_SETS, restSecondsLeft = 22))
+@Composable fun ExRest() = ExercisePreview(afterSet1.copy(step = FlowStep.REST_BETWEEN_SETS, restSecondsLeft = 8))
 
 @Preview(name = "Exercise 11b – Rest is over", heightDp = 1500)
 @Composable fun ExRestOver() = ExercisePreview(afterSet1.copy(step = FlowStep.REST_BETWEEN_SETS, restSecondsLeft = 0))

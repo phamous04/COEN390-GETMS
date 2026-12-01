@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.app.data.DayActivity
+import com.example.app.data.ForceProgress
 import com.example.app.data.SessionMetrics
 import com.example.app.data.WeeklyActivity
 import com.example.app.data.analysis.RepAnalysis
@@ -90,8 +91,28 @@ internal val SessionWithReps.startMillis get() = session.startedAtMillis ?: sess
 
 // --- History list ----------------------------------------------------------------------------
 
+/** One session in the patient's own list: when, how many reps, and only what is not as usual. */
 @Composable
-fun SessionListItem(data: SessionWithReps, showSyncState: Boolean = false, onClick: () -> Unit) {
+fun PatientSessionListItem(data: SessionWithReps, onClick: () -> Unit) {
+    val s = data.session
+    ReBandCard(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)) {
+        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(formatSessionDate(data.startMillis), style = MaterialTheme.typography.titleLarge)
+                Text("${s.repCount} ${if (s.repCount == 1) "rep" else "reps"}", style = MaterialTheme.typography.bodyLarge)
+                if (s.status == SessionStatus.INTERRUPTED) StatusPill("Stopped early", Orange)
+                if (!s.synced) {
+                    Text("Saved on phone", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Icon(ReBandIcons.ChevronRight, contentDescription = "Open session", tint = Teal)
+        }
+    }
+}
+
+/** One session in the clinician's list. */
+@Composable
+fun SessionListItem(data: SessionWithReps, onClick: () -> Unit) {
     val s = data.session
     ReBandCard(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -114,14 +135,6 @@ fun SessionListItem(data: SessionWithReps, showSyncState: Boolean = false, onCli
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                // Patient's own list only: whether this session has reached the server yet.
-                if (showSyncState) {
-                    Text(
-                        if (s.synced) "Synced" else "Saved on phone",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (s.synced) MaterialTheme.colorScheme.onSurfaceVariant else Orange,
-                    )
-                }
                 val sets = data.exerciseSets
                 if (sets.size > 1) {
                     Text(
@@ -136,7 +149,7 @@ fun SessionListItem(data: SessionWithReps, showSyncState: Boolean = false, onCli
     }
 }
 
-// --- Session details (the clinician's view; behind "See details" in the patient's review) ------
+// --- Session details (the clinician's view) -----------------------------------------------------
 
 @Composable
 fun SessionDetailContent(data: SessionWithReps) {
@@ -154,6 +167,8 @@ fun SessionDetailContent(data: SessionWithReps) {
             InfoRow("Clean repetitions", "${s.cleanRepCount}")
             if (s.setsPlanned > 1) InfoRow("Sets completed", "${s.setsCompleted} of ${s.setsPlanned}")
             if (s.targetReps > 0) InfoRow("Target per set", "${s.targetReps} reps")
+            s.referenceCapturedAtMillis?.let { InfoRow("Healthy arm measured", formatSessionDate(it)) }
+            ForceProgress.percentOfHealthy(s)?.let { InfoRow("Squeeze force vs healthy arm", "${it.roundToInt()}%") }
             s.interruptionReason?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
@@ -217,7 +232,7 @@ fun ComparisonSection(data: SessionWithReps) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Healthy vs exercising arm", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Healthy = your reference curl. Exercising = average of your reps across all sets, unless noted. " +
+                "Healthy = the saved reference curl. Exercising = average of the reps across all sets, unless noted. " +
                     "Measurements only, not a diagnosis.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -4,13 +4,25 @@ package com.example.app
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.example.app.ui.exercise.Arm
 import com.example.app.ui.exercise.CalibrationProgress
 import com.example.app.ui.exercise.ExerciseUiState
 import com.example.app.ui.exercise.FlowStep
+import com.example.app.ui.exercise.HealthyArmState
 import com.example.app.ui.exercise.PlacementPages
 
 @Preview(name = "Exercise 01 – Setup (pick arm)", heightDp = 1200)
 @Composable fun ExSetup() = ExercisePreview(connected.copy(step = FlowStep.SETUP))
+
+@Preview(name = "Exercise 01 – Setup, healthy arm already saved", heightDp = 900)
+@Composable fun ExSetupReturning() = ExercisePreview(
+    connected.copy(step = FlowStep.SETUP, healthyArm = HealthyArmState.Saved(Arm.LEFT)),
+)
+
+@Preview(name = "Exercise 01 – Healthy arm couldn't be loaded", heightDp = 900)
+@Composable fun ExSetupFailed() = ExercisePreview(
+    connected.copy(step = FlowStep.SETUP, healthyArm = HealthyArmState.Failed(OFFLINE)),
+)
 
 @Preview(name = "Exercise 01b – Setup, wearable not connected", heightDp = 1200)
 @Composable fun ExSetupDisconnected() = ExercisePreview(ExerciseUiState(step = FlowStep.SETUP))
@@ -52,7 +64,7 @@ import com.example.app.ui.exercise.PlacementPages
     connected.copy(step = FlowStep.REFERENCE_RECORD, deviceStatus = sampleDevice(state = 3)),
 )
 
-@Preview(name = "Exercise 06 – Review reference, with muscle chart", heightDp = 1400)
+@Preview(name = "Exercise 06 – Review reference", heightDp = 900)
 @Composable fun ExReferenceReview() = ExercisePreview(
     connected.copy(
         step = FlowStep.REFERENCE_REVIEW, referenceRep = sampleRep,
@@ -67,6 +79,11 @@ import com.example.app.ui.exercise.PlacementPages
 
 @Preview(name = "Exercise 07 – Switch arms", heightDp = 1100)
 @Composable fun ExSwitchArm() = ExercisePreview(connected.copy(step = FlowStep.SWITCH_ARM))
+
+@Preview(name = "Exercise 07b – Returning patient puts the ReBand on", heightDp = 1100)
+@Composable fun ExWearReturning() = ExercisePreview(
+    connected.copy(step = FlowStep.SWITCH_ARM, referenceReused = true, healthyArm = HealthyArmState.Saved(Arm.LEFT)),
+)
 
 @Preview(name = "Exercise 08 – Exercising arm calibration", heightDp = 900)
 @Composable fun ExExerciseCalibration() = ExercisePreview(

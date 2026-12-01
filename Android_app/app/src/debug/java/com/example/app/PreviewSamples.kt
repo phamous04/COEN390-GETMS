@@ -130,7 +130,7 @@ internal fun sampleSession(daysAgo: Long = 0, synced: Boolean = true): SessionWi
             endedAtMillis = start + 62_000, durationMs = 32_000, repCount = 10, cleanRepCount = 8, targetReps = 5,
             setsPlanned = 2, setsCompleted = 2,
             referenceRomRefX10 = 1400, referenceMvcMv = 1800, referenceBaselineMv = 120,
-            exerciseRomRefX10 = 1300, exerciseMvcMv = 1800, exerciseBaselineMv = 120,
+            exerciseRomRefX10 = 1300, exerciseMvcMv = 1500 - daysAgo.toInt() * 40, exerciseBaselineMv = 120,
             emgPacketsReceived = 1600, emgPacketsLost = 3,
             deviceName = "ReBand-Demo", synced = synced, updatedAtMillis = start,
         ),
